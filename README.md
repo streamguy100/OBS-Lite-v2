@@ -3,8 +3,10 @@
 Official OBS Studio 33.0.3, whole, plus Settings > Feature Toggles
 (GPU switch, Eco / Mobile Mode CPU savers), the Canvas Chatbox +
 Style Chatbox plugin, the Stream Shower source + Stream Watcher
-pop-out window (Tools > Stream Watcher), and the GTA 6 Overlay Stuff
-source + Controls pop-out window (Tools > Overlay Stuff Controls).
+pop-out window (Tools > Stream Watcher), the GTA 6 Overlay Stuff
+source + Controls pop-out window (Tools > Overlay Stuff Controls),
+and the PC Tester output tester (Tools > PC Tester - output tests
+only, no canvas test, auto-applies the best passing settings).
 No removals, no Stinger Maker. Full spec:
 `OBS-TOGGLE-SPEC.md`.
 
@@ -28,6 +30,11 @@ No removals, no Stinger Maker. Full spec:
   no Feature Toggles entry, like canvas-chatbox). Pfps are the
   approved generated images `data/jason.png` / `data/lucia.png`
   (names built into the images, no separate text under the pfp).
+- `pc-tester/` — the PC Tester output tester (copied into
+  `plugins/` by the patch script, registered as a core module
+  after `overlay-stuff`; always-on, no Feature Toggles entry).
+  Tests encoder / bitrate / fps only - no canvas test - and
+  auto-applies the best passing settings to Settings > Output.
 - `build-obs-toggle.yml` — GitHub Actions workflow (Windows x64).
   Lives in `.github/workflows/` on the `official-toggle` branch.
 - `OBS-TOGGLE-SPEC.md` — the locked spec.
@@ -36,7 +43,7 @@ No removals, no Stinger Maker. Full spec:
 
 1. Push this folder's source files to branch `official-toggle` in
    `streamguy100/OBS-Lite-v2` (patch script, spec, README, header,
-   canvas-chatbox, stream-shower, overlay-stuff).
+   canvas-chatbox, stream-shower, overlay-stuff, pc-tester).
 2. Push `build-obs-toggle.yml` to `.github/workflows/` on the same
    branch (via the browser — the API route 403s on workflow files).
 3. The workflow clones upstream OBS 33.0.3 (HEAD pinned:
@@ -108,3 +115,11 @@ Unzip `OBS-Toggle-Ready.zip` to a fresh folder and run
    clickable but do nothing. It loads from
    `OBS-Toggle/core/overlay-stuff/` — NOT from `bin/64bit/`, which
    OBS never scans for plugins.
+8. Open **Tools > PC Tester** and click **Run PC Test** (stop any
+   stream / recording first): it records locally for 8 seconds per
+   step, pushing bitrate up 2500 -> 4500 -> 6000 -> 8000 kbps
+   across the encoders on the PC, and auto-applies the best
+   settings that pass PC under 50%, OBS CPU under 10%, 0 dropped
+   frames. No canvas test - canvas, scenes and sources are never
+   touched. Use **Check while live** (10 seconds, changes nothing)
+   to sample WiFi dropped frames on a live stream.

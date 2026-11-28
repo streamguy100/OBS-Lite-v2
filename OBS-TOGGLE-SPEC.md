@@ -39,6 +39,25 @@ Base: OBS Studio 33.0.3 (`f2aa9ce69caa7239ef26660b5889de4f53d9880e`).
   OBS never scans for plugins, and NOT from
   `C:\ProgramData\obs-studio\plugins\` (sir's OBS does not see that
   folder, which is why it was built in as a core module).
+- **PC Tester included** as a core module
+  (`plugins/pc-tester`, 2026-11-28): a Tools > PC Tester window that
+  tests OUTPUT only - encoder, bitrate, fps. NO canvas test: it never
+  changes canvas size, output resolution, scenes or sources. Each
+  step is a short local RECORDING test (8 seconds, never a live
+  stream), pushing bitrate up the ladder 2500 -> 4500 -> 6000 ->
+  8000 kbps across the encoders actually on the PC (QuickSync,
+  NVENC, AMD AMF, x264). Pass = total PC CPU under 50% (peak),
+  OBS CPU under 10% (average, same number OBS shows in Stats),
+  0 dropped frames. Best passing encoder + bitrate + fps are
+  auto-applied to Settings > Output (StreamEncoder, VBitrate,
+  FPSCommon) and saved; previous settings are kept with a Restore
+  button. If nothing passes, nothing is applied. WiFi honest
+  limit: a recording test cannot see WiFi drops, so the WiFi check
+  only runs while already streaming - the test refuses to run while
+  streaming/recording is active, so the separate "Check while
+  live" button (10 seconds, changes nothing) is how WiFi drops are
+  sampled. Always-on, like canvas-chatbox - no Feature Toggles
+  entry. Loads from `OBS-Toggle/core/pc-tester/`.
 - **NO Stinger Maker.**
 
 ## Settings > Feature Toggles
@@ -326,6 +345,10 @@ closed.
   pop-out window, copied in as a core module (registered after
   `obs-transitions`; no browser-panels, no AUTOMOC needed; always-on,
   no Feature Toggles entry).
+- `pc-tester/` — the PC Tester output tester, copied in as a core
+  module (registered after `overlay-stuff`; no browser-panels, no
+  AUTOMOC needed; always-on, no Feature Toggles entry; output
+  tests only, no canvas test).
 - `build-obs-toggle.yml` — GitHub Actions workflow (Windows).
 - `README.md` — build/run instructions.
 

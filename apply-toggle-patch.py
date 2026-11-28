@@ -1576,6 +1576,57 @@ def patch_overlay_stuff():
     print("copied plugins/overlay-stuff (GTA 6 Overlay Stuff source + Controls pop-out, Tools > Overlay Stuff Controls)")
 
 
+def patch_pc_tester():
+    src = SCRIPT_DIR / "pc-tester"
+    if not src.is_dir():
+        fail("pc-tester plugin missing next to patch script")
+    dst = ROOT / "plugins/pc-tester"
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst)
+    for rel in ("CMakeLists.txt", "pc-tester.cpp",
+                "data/locale/en-US.ini", "cmake/windows/obs-module.rc.in"):
+        must_exist(f"plugins/pc-tester/{rel}")
+    # Register as a core module after overlay-stuff. PC Tester links
+    # only OBS::frontend-api, OBS::libobs and Qt::Widgets - no
+    # OBS::browser-panels, no Q_OBJECT, no AUTOMOC needed - so it has
+    # no check_obs_browser() ordering constraint.
+    # OBS 33 only loads core modules on the hardcoded list built into
+    # obs.dll - a hand-dropped DLL in core/ or bin/64bit is never
+    # loaded, which is why this registration matters. bin/64bit is
+    # NOT a plugin location: OBS never scans it for plugins.
+    # Always-on, like canvas-chatbox: NO FeatureToggles entry, so it
+    # can never be toggled off. Output tests only: NO canvas test -
+    # the plugin never changes canvas size, output resolution,
+    # scenes or sources.
+    replace_text(
+        "plugins/CMakeLists.txt",
+        "add_core_module(overlay-stuff)\n",
+        "add_core_module(overlay-stuff)\nadd_core_module(pc-tester)\n",
+    )
+    tester_cpp = read("plugins/pc-tester/pc-tester.cpp")
+    if '"PC Tester"' not in tester_cpp:
+        fail("plugins/pc-tester/pc-tester.cpp has no 'PC Tester' Tools window")
+    if "obs_frontend_add_tools_menu_item" not in tester_cpp:
+        fail("plugins/pc-tester/pc-tester.cpp does not register the Tools menu item for the PC Tester window")
+    if "PC_CPU_LIMIT" not in tester_cpp or "OBS_CPU_LIMIT" not in tester_cpp:
+        fail("plugins/pc-tester/pc-tester.cpp has no PC 50% / OBS CPU 10% limits")
+    if "os_cpu_usage_info_query" not in tester_cpp:
+        fail("plugins/pc-tester/pc-tester.cpp does not sample OBS CPU usage")
+    if "obs_output_get_frames_dropped" not in tester_cpp:
+        fail("plugins/pc-tester/pc-tester.cpp does not check dropped frames")
+    if "config_set_string" not in tester_cpp or "FPSCommon" not in tester_cpp:
+        fail("plugins/pc-tester/pc-tester.cpp does not auto-apply encoder/bitrate/fps to the profile")
+    if "canvas" in tester_cpp.lower() and "No canvas test" not in tester_cpp:
+        fail("plugins/pc-tester/pc-tester.cpp mentions canvas without the no-canvas-test lock - output tests only")
+    tester_cmake = read("plugins/pc-tester/CMakeLists.txt")
+    if "add_library(pc-tester MODULE)" not in tester_cmake:
+        fail("plugins/pc-tester/CMakeLists.txt has no MODULE_LIBRARY target")
+    if "\n    OBS::browser-panels" in tester_cmake:
+        fail("plugins/pc-tester/CMakeLists.txt links OBS::browser-panels - PC Tester never shows a browser")
+    print("copied plugins/pc-tester (PC Tester output tester, Tools > PC Tester)")
+
+
 # ----------------------------------------------------------------------
 # verify + main
 # ----------------------------------------------------------------------
@@ -1607,6 +1658,7 @@ def verify_no_removals():
         "plugins/overlay-stuff/overlay-stuff.cpp",
         "plugins/overlay-stuff/data/jason.png",
         "plugins/overlay-stuff/data/lucia.png",
+        "plugins/pc-tester/pc-tester.cpp",
         "frontend/FeatureToggles.hpp",
     ):
         must_exist(rel)
@@ -1625,6 +1677,9 @@ def verify_no_removals():
         ("add_core_module(canvas-chatbox)", "plugins/CMakeLists.txt"),
         ("add_core_module(stream-shower)", "plugins/CMakeLists.txt"),
         ("add_core_module(overlay-stuff)", "plugins/CMakeLists.txt"),
+        ("add_core_module(pc-tester)", "plugins/CMakeLists.txt"),
+        ("PC Tester", "plugins/pc-tester/pc-tester.cpp"),
+        ("obs_frontend_add_tools_menu_item", "plugins/pc-tester/pc-tester.cpp"),
         ("overlay_stuff", "plugins/overlay-stuff/overlay-stuff.cpp"),
         ("Overlay Stuff Controls", "plugins/overlay-stuff/overlay-stuff.cpp"),
         ("obs_frontend_add_tools_menu_item", "plugins/overlay-stuff/overlay-stuff.cpp"),
@@ -1688,8 +1743,9 @@ def main():
     patch_canvas_chatbox()
     patch_stream_shower()
     patch_overlay_stuff()
+    patch_pc_tester()
     verify_no_removals()
-    print("TOGGLE PATCH OK: official OBS 33.0.3 + Feature Toggles + canvas-chatbox + stream-shower + overlay-stuff, nothing removed")
+    print("TOGGLE PATCH OK: official OBS 33.0.3 + Feature Toggles + canvas-chatbox + stream-shower + overlay-stuff + pc-tester, nothing removed")
 
 
 if __name__ == "__main__":
