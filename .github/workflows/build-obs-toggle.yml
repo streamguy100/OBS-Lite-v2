@@ -196,7 +196,7 @@ jobs:
           if (-not (Test-Path $exe)) { throw "Build did NOT produce $exe" }
           # NOTHING is removed in the Toggle fork: every stock plugin
           # must be in the build.
-          foreach ($mod in @("obs-x264", "obs-nvenc", "obs-qsv11", "obs-ffmpeg", "obs-filters", "obs-outputs", "obs-transitions", "obs-browser", "obs-websocket", "obs-vst", "obs-webrtc", "obs-text", "win-capture", "win-dshow", "vlc-video", "decklink", "canvas-chatbox", "stream-shower", "overlay-stuff", "pc-tester")) {
+          foreach ($mod in @("obs-x264", "obs-nvenc", "obs-qsv11", "obs-ffmpeg", "obs-filters", "obs-outputs", "obs-transitions", "obs-browser", "obs-websocket", "obs-vst", "obs-webrtc", "obs-text", "win-capture", "win-dshow", "vlc-video", "decklink", "canvas-chatbox", "stream-shower", "overlay-stuff", "pc-tester", "tech-watcher")) {
             if (-not (Test-Path "$core/$mod/$mod.dll")) { throw "Toggle check FAILED: $mod.dll is NOT in the build - nothing may be removed in this fork" }
           }
           if (-not (Test-Path "$core/canvas-chatbox/data/locale/en-US.ini")) { throw "Toggle check FAILED: canvas-chatbox locale data missing at core/canvas-chatbox/data/locale/en-US.ini" }
@@ -249,6 +249,19 @@ jobs:
           if ($testerText -notmatch "PC Tester") { throw "Toggle check FAILED: pc-tester.dll has no PC Tester window - PC Tester did not build in" }
           if ($testerText -notmatch "obs_output_get_frames_dropped") { throw "Toggle check FAILED: pc-tester.dll has no dropped-frame check - PC Tester did not build in" }
           if ($testerText -notmatch "FPSCommon") { throw "Toggle check FAILED: pc-tester.dll has no FPSCommon auto-apply - PC Tester did not build in" }
+          # Technical Difficulties Watcher (2026-11-28, Tools >
+          # Technical Difficulties Watcher + "Technical Difficulties"
+          # source): stats-triggered takeover, 3 bad seconds ON,
+          # 10 good seconds OFF, mini canvas 25% bottom left,
+          # viewer stats panel top left. Byte-level search,
+          # never findstr (see above).
+          if (-not (Test-Path "$core/tech-watcher/data/locale/en-US.ini")) { throw "Toggle check FAILED: tech-watcher locale data missing at core/tech-watcher/data/locale/en-US.ini" }
+          $watcherDll = "$core/tech-watcher/tech-watcher.dll"
+          $watcherText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($watcherDll))
+          if ($watcherText -notmatch "technical_difficulties") { throw "Toggle check FAILED: tech-watcher.dll has no technical_difficulties source id - Tech Watcher did not build in" }
+          if ($watcherText -notmatch "Technical Difficulties Watcher") { throw "Toggle check FAILED: tech-watcher.dll has no Technical Difficulties Watcher window - Tech Watcher did not build in" }
+          if ($watcherText -notmatch "BACK TO FULL STREAM") { throw "Toggle check FAILED: tech-watcher.dll has no BACK TO FULL STREAM viewer stats panel - Tech Watcher did not build in" }
+          if ($watcherText -notmatch "obs_output_get_total_bytes") { throw "Toggle check FAILED: tech-watcher.dll has no bitrate measurement - Tech Watcher did not build in" }
           # PS5 Lite run #6: obs64.exe would not start on sir's PC -
           # avcodec-62.dll links libx264-164.dll at load time, but
           # cmake --install never copies it into install/bin/64bit
