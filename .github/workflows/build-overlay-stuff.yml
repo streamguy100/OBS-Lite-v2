@@ -1,0 +1,160 @@
+name: Build Overlay Stuff 33.0.3 Windows
+
+# GTA 6 "Overlay Stuff" plugin, OBS Studio 33.0.3.
+# Clones upstream OBS, copies this plugin in as a core module,
+# builds on Windows, verifies overlay-stuff.dll, packages just
+# the plugin folder (ProgramData drop-in) as overlay-stuff.zip.
+# No Windows DLL exists until this run succeeds.
+
+on:
+  push:
+    branches:
+      - overlay-stuff
+  workflow_dispatch:
+
+concurrency:
+  group: build-overlay-stuff-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    name: "Build Windows x64 (Overlay Stuff 33.0.3)"
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 300
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Clone upstream OBS Studio 33.0.3
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch 33.0.3 https://github.com/obsproject/obs-studio.git upstream
+          cd upstream
+          git rev-parse HEAD
+          if ((git rev-parse HEAD) -ne "f2aa9ce69caa7239ef26660b5889de4f53d9880e") { throw "Upstream HEAD is not f2aa9ce - wrong OBS version, stopping" }
+          git submodule update --init --recursive plugins/obs-browser plugins/obs-websocket deps/libdshowcapture/src
+          if ($LASTEXITCODE -ne 0) { throw "Submodule init failed with exit code $LASTEXITCODE" }
+
+      - name: Copy Overlay Stuff plugin in as a core module
+        shell: pwsh
+        run: |
+          if (-not (Test-Path plugin/overlay-stuff.cpp)) { throw "overlay-stuff.cpp missing in repo root plugin/" }
+          if (-not (Test-Path plugin/CMakeLists.txt)) { throw "overlay-stuff CMakeLists.txt missing" }
+          if (-not (Test-Path plugin/data/locale/en-US.ini)) { throw "overlay-stuff locale missing" }
+          Copy-Item -Path plugin -Destination upstream/plugins/overlay-stuff -Recurse -Force
+          $cmake = "upstream/plugins/CMakeLists.txt"
+          $text = Get-Content $cmake -Raw
+          if ($text -match "add_core_module\(overlay-stuff\)") { throw "overlay-stuff already registered in plugins/CMakeLists.txt" }
+          # Register after image-source (alphabetical area, same as canvas-chatbox/stream-shower in the Toggle fork).
+          $text = $text -replace "add_core_module\(image-source\)", "add_core_module(image-source)`nadd_core_module(overlay-stuff)"
+          Set-Content $cmake $text -NoNewline
+          if (-not (Select-String -Path $cmake -Pattern "add_core_module\(overlay-stuff\)" -Quiet)) { throw "Failed to register overlay-stuff in plugins/CMakeLists.txt" }
+          if (-not (Test-Path upstream/plugins/overlay-stuff/overlay-stuff.cpp)) { throw "overlay-stuff.cpp did NOT land in upstream/plugins/overlay-stuff/" }
+          Write-Host "Overlay Stuff plugin copied in and registered as a core module"
+
+      - name: Fix ATL headers (copy, no installer)
+        shell: pwsh
+        run: |
+          # Proven in the Toggle fork (runs 45301275802 / 45295726682):
+          # ATL headers are present under MSVC 14.52.37025\atlmfc\include
+          # while the x64 build uses 14.44.35207, which lacks them.
+          # Copy atlmfc from the toolset that HAS it into every other
+          # toolset. Do NOT use vs_installer.exe --quiet --wait (fails
+          # on the hosted runner).
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Test-Path $vswhere)) { throw "ATL copy FAILED: vswhere.exe not found" }
+          $vsPath = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1).Trim()
+          $msvcRoot = Join-Path $vsPath "VC\Tools\MSVC"
+          $toolsets = Get-ChildItem -Path $msvcRoot -Directory | Sort-Object Name
+          $required = @("atlbase.h", "atlcomcli.h", "atlstr.h")
+          $source = $null
+          foreach ($t in $toolsets) {
+            $ok = $true
+            foreach ($h in $required) { if (-not (Test-Path (Join-Path $t.FullName "atlmfc\include\$h"))) { $ok = $false; break } }
+            if ($ok) { $source = $t; break }
+          }
+          if (-not $source) { throw "ATL copy FAILED: no MSVC toolset has atlmfc\include\atlbase.h" }
+          $srcInclude = Join-Path $source.FullName "atlmfc\include"
+          $srcLib = Join-Path $source.FullName "atlmfc\lib\x64"
+          foreach ($toolset in $toolsets) {
+            if ($toolset.FullName -eq $source.FullName) { continue }
+            $destAtl = Join-Path $toolset.FullName "atlmfc"
+            $hasAtl = $true
+            foreach ($h in $required) { if (-not (Test-Path (Join-Path $destAtl "include\$h"))) { $hasAtl = $false; break } }
+            if ($hasAtl) { continue }
+            Copy-Item -Path (Join-Path $source.FullName "atlmfc") -Destination $destAtl -Recurse -Force
+          }
+          $env:INCLUDE = "$srcInclude;$env:INCLUDE"
+          $env:LIB = "$srcLib;$env:LIB"
+          Add-Content -Path $env:GITHUB_ENV -Value "INCLUDE=$env:INCLUDE"
+          Add-Content -Path $env:GITHUB_ENV -Value "LIB=$env:LIB"
+          Write-Host "ATL verified, source toolset: $($source.Name)"
+
+      - name: Build OBS (Overlay Stuff plugin)
+        shell: pwsh
+        working-directory: upstream
+        run: |
+          .github/scripts/Build-Windows.ps1 -Target x64 -Configuration RelWithDebInfo
+          if ($LASTEXITCODE -ne 0) { throw "Build-Windows.ps1 FAILED with exit code $LASTEXITCODE" }
+          if (-not (Test-Path build_x64/install/bin/64bit/obs64.exe)) { throw "Build did NOT produce obs64.exe" }
+          Write-Host "obs64.exe built"
+
+      - name: Verify Overlay Stuff and package plugin folder only
+        shell: pwsh
+        working-directory: upstream
+        run: |
+          $dll = "build_x64/install/core/overlay-stuff/overlay-stuff.dll"
+          if (-not (Test-Path $dll)) { throw "Overlay Stuff check FAILED: overlay-stuff.dll is NOT in the build" }
+          if (-not (Test-Path "build_x64/install/core/overlay-stuff/data/locale/en-US.ini")) { throw "Overlay Stuff check FAILED: locale data missing" }
+          if (-not (Test-Path "build_x64/install/core/overlay-stuff/data/jason.png")) { throw "Overlay Stuff check FAILED: jason.png missing" }
+          if (-not (Test-Path "build_x64/install/core/overlay-stuff/data/lucia.png")) { throw "Overlay Stuff check FAILED: lucia.png missing" }
+          # Byte-level search (never findstr on DLLs - it misses strings
+          # in binaries; proven twice in the Toggle fork).
+          $dllText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($dll))
+          if ($dllText -notmatch "overlay_stuff") { throw "Overlay Stuff check FAILED: DLL has no overlay_stuff source id" }
+          if ($dllText -notmatch "Overlay Stuff Controls") { throw "Overlay Stuff check FAILED: DLL has no Overlay Stuff Controls Tools menu" }
+          if ($dllText -notmatch "Overlay Stuff") { throw "Overlay Stuff check FAILED: DLL has no Overlay Stuff name" }
+          # Package ONLY the plugin folder, for C:\ProgramData\obs-studio\plugins\
+          if (Test-Path "overlay-stuff") { Remove-Item "overlay-stuff" -Recurse -Force }
+          New-Item -ItemType Directory -Path "overlay-stuff/data/locale" -Force | Out-Null
+          Copy-Item $dll "overlay-stuff/overlay-stuff.dll" -Force
+          Copy-Item "build_x64/install/core/overlay-stuff/data/locale/en-US.ini" "overlay-stuff/data/locale/en-US.ini" -Force
+          Copy-Item "build_x64/install/core/overlay-stuff/data/jason.png" "overlay-stuff/data/jason.png" -Force
+          Copy-Item "build_x64/install/core/overlay-stuff/data/lucia.png" "overlay-stuff/data/lucia.png" -Force
+          if (Test-Path "overlay-stuff.zip") { Remove-Item "overlay-stuff.zip" -Force }
+          Compress-Archive -Path "overlay-stuff" -DestinationPath "overlay-stuff.zip"
+          (Get-FileHash overlay-stuff.zip -Algorithm SHA256).Hash
+          (Get-FileHash $dll -Algorithm SHA256).Hash
+          Get-Item overlay-stuff.zip | Select-Object Length
+
+      - name: Upload artifact (overlay-stuff.zip)
+        uses: actions/upload-artifact@v7
+        with:
+          name: overlay-stuff.zip
+          path: upstream/overlay-stuff.zip
+
+      - name: Publish release
+        shell: pwsh
+        working-directory: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v1.0.0-overlay-stuff"
+          gh release view $tag --repo streamguy100/OBS-Lite-v2 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag overlay-stuff.zip --repo streamguy100/OBS-Lite-v2 --title "Overlay Stuff 1.0.0 (GTA 6 kit)" --notes "GTA 6 Overlay Stuff plugin for OBS 33.0.3, one DLL. Source 'Overlay Stuff' (Jason / Lucia / Stars / Countdown / Timer), Tools > Overlay Stuff Controls pop-out. Jason/Lucia pfp flies bottom-right to centre, 3 seconds, back. Stars 0-6 pop up centre for 1 second. Countdown max 60:60:60 (Hr 60 locks Min/Sec at 0). Timer count-up. Install: close OBS, copy overlay-stuff folder to C:\ProgramData\obs-studio\plugins\ , restart OBS. PfPs are the approved Jason/Lucia images (names built into the images, no text drawn under them)." --prerelease
+            if ($LASTEXITCODE -ne 0) { throw "gh release create FAILED" }
+          } else {
+            gh release upload $tag overlay-stuff.zip --repo streamguy100/OBS-Lite-v2 --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload FAILED" }
+          }
+          Write-Host "Release published: https://github.com/streamguy100/OBS-Lite-v2/releases/tag/$tag"
