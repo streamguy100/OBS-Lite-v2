@@ -24,6 +24,21 @@ Base: OBS Studio 33.0.3 (`f2aa9ce69caa7239ef26660b5889de4f53d9880e`).
   same stream the source is showing, with Prev / Next buttons and a
   countdown. See "Stream Shower" below. Toggleable under Plugins in
   Feature Toggles (62 entries now, was 61).
+- **Overlay Stuff included** as a core module
+  (`plugins/overlay-stuff`, 2026-11-28): a GTA 6 "Overlay Stuff"
+  source (sub-dropdown Jason / Lucia / Stars / Countdown / Timer)
+  plus an "Overlay Stuff Controls" pop-out window from Tools. Jason /
+  Lucia buttons fly the approved pfp (names built into the images)
+  from the bottom-right to the middle for 3 seconds and back; Stars
+  0-6 pops all 6 stars in the middle for 1 second with only that
+  many filled; Countdown takes hr / min / sec (max 60/60/60, hr 60
+  locks min/sec at 0) with a Start button; Timer counts up with
+  Start / Stop / Reset. Always-on, like canvas-chatbox — no Feature
+  Toggles entry, so it can never be toggled off. Loads from
+  `OBS-Toggle/core/overlay-stuff/` — NOT from `bin/64bit/`, which
+  OBS never scans for plugins, and NOT from
+  `C:\ProgramData\obs-studio\plugins\` (sir's OBS does not see that
+  folder, which is why it was built in as a core module).
 - **NO Stinger Maker.**
 
 ## Settings > Feature Toggles
@@ -307,6 +322,10 @@ closed.
 - `stream-shower/` — the Stream Shower source + Stream Watcher
   pop-out window, copied in as a core module (registered after
   `check_obs_browser()` because it links `OBS::browser-panels`).
+- `overlay-stuff/` — the GTA 6 Overlay Stuff source + Controls
+  pop-out window, copied in as a core module (registered after
+  `obs-transitions`; no browser-panels, no AUTOMOC needed; always-on,
+  no Feature Toggles entry).
 - `build-obs-toggle.yml` — GitHub Actions workflow (Windows).
 - `README.md` — build/run instructions.
 

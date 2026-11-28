@@ -2,8 +2,10 @@
 
 Official OBS Studio 33.0.3, whole, plus Settings > Feature Toggles
 (GPU switch, Eco / Mobile Mode CPU savers), the Canvas Chatbox +
-Style Chatbox plugin, and the Stream Shower source + Stream Watcher
-pop-out window (Tools > Stream Watcher). No removals, no Stinger Maker. Full spec:
+Style Chatbox plugin, the Stream Shower source + Stream Watcher
+pop-out window (Tools > Stream Watcher), and the GTA 6 Overlay Stuff
+source + Controls pop-out window (Tools > Overlay Stuff Controls).
+No removals, no Stinger Maker. Full spec:
 `OBS-TOGGLE-SPEC.md`.
 
 ## Files in this folder
@@ -20,6 +22,12 @@ pop-out window (Tools > Stream Watcher). No removals, no Stinger Maker. Full spe
   pop-out window (copied into `plugins/` by the patch script,
   registered as a core module after `check_obs_browser()` because it
   links `OBS::browser-panels`).
+- `overlay-stuff/` — the GTA 6 Overlay Stuff source + Controls
+  pop-out window (copied into `plugins/` by the patch script,
+  registered as a core module after `obs-transitions`; always-on,
+  no Feature Toggles entry, like canvas-chatbox). Pfps are the
+  approved generated images `data/jason.png` / `data/lucia.png`
+  (names built into the images, no separate text under the pfp).
 - `build-obs-toggle.yml` — GitHub Actions workflow (Windows x64).
   Lives in `.github/workflows/` on the `official-toggle` branch.
 - `OBS-TOGGLE-SPEC.md` — the locked spec.
@@ -28,7 +36,7 @@ pop-out window (Tools > Stream Watcher). No removals, no Stinger Maker. Full spe
 
 1. Push this folder's source files to branch `official-toggle` in
    `streamguy100/OBS-Lite-v2` (patch script, spec, README, header,
-   canvas-chatbox, stream-shower).
+   canvas-chatbox, stream-shower, overlay-stuff).
 2. Push `build-obs-toggle.yml` to `.github/workflows/` on the same
    branch (via the browser — the API route 403s on workflow files).
 3. The workflow clones upstream OBS 33.0.3 (HEAD pinned:
@@ -89,3 +97,14 @@ Unzip `OBS-Toggle-Ready.zip` to a fresh folder and run
    — by the API live check, or by the offline-screen watch once the
    official Twitch / Kick offline screen shows for ~3 seconds (that
    path works even without Twitch Helix credentials).
+7. Add an **Overlay Stuff** source to a scene (sub-dropdown: Jason,
+   Lucia, Stars, Countdown, Timer) and open **Tools > Overlay Stuff
+   Controls**: Jason / Lucia buttons fly the approved pfp from the
+   bottom-right to the middle for 3 seconds and back; Stars 0–6 pops
+   all 6 stars in the middle for 1 second with only that many filled;
+   Countdown takes hr / min / sec (max 60/60/60, hr 60 locks min/sec
+   at 0) and a Start button; Timer counts up with Start / Stop /
+   Reset. If a source is not in any scene its buttons are still
+   clickable but do nothing. It loads from
+   `OBS-Toggle/core/overlay-stuff/` — NOT from `bin/64bit/`, which
+   OBS never scans for plugins.

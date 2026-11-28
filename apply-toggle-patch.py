@@ -15,8 +15,9 @@ What it does (see OBS-TOGGLE-SPEC.md for the full spec):
     Settings-crash null-guards (adapted: nothing is removed here, so
     x264 stays a valid fallback when it is available).
   * plugins: add canvas-chatbox (Canvas Chatbox right + Style Chatbox
-    left) and stream-shower (Stream Shower source + Stream Watcher
-    dock, top left) as core modules. NOTHING is removed — official OBS
+    left), stream-shower (Stream Shower source + Stream Watcher
+    pop-out) and overlay-stuff (GTA 6 Overlay Stuff source + Controls
+    pop-out, always-on like canvas-chatbox) as core modules. NOTHING is removed — official OBS
     33.0.3 stays whole: x264, VLC, DeckLink, all encoders/sources/filters.
 
 Fails loudly (non-zero exit) if any anchor text is not found, so a
@@ -1526,6 +1527,55 @@ def patch_stream_shower():
     print("copied plugins/stream-shower (Stream Shower source + Watcher window, Tools > Stream Watcher)")
 
 
+def patch_overlay_stuff():
+    src = SCRIPT_DIR / "overlay-stuff"
+    if not src.is_dir():
+        fail("overlay-stuff plugin missing next to patch script")
+    dst = ROOT / "plugins/overlay-stuff"
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst)
+    for rel in ("CMakeLists.txt", "overlay-stuff.cpp",
+                "data/locale/en-US.ini", "data/jason.png", "data/lucia.png",
+                "cmake/windows/obs-module.rc.in"):
+        must_exist(f"plugins/overlay-stuff/{rel}")
+    # Register as a core module after obs-transitions. Overlay Stuff
+    # links only OBS::frontend-api, OBS::libobs and Qt::Widgets — no
+    # OBS::browser-panels, no Q_OBJECT, no AUTOMOC needed — so unlike
+    # stream-shower it has no check_obs_browser() ordering constraint
+    # and can register anywhere after the plugin list starts.
+    # OBS 33 only loads core modules on the hardcoded list built into
+    # obs.dll — a hand-dropped DLL in core/ or bin/64bit is never
+    # loaded, which is why this registration matters. bin/64bit is
+    # NOT a plugin location: OBS never scans it for plugins.
+    # Always-on, like canvas-chatbox: NO FeatureToggles entry, so it
+    # can never be toggled off.
+    replace_text(
+        "plugins/CMakeLists.txt",
+        "add_core_module(obs-transitions)\n",
+        "add_core_module(obs-transitions)\nadd_core_module(overlay-stuff)\n",
+    )
+    stuff_cpp = read("plugins/overlay-stuff/overlay-stuff.cpp")
+    if "drawPortrait" in stuff_cpp:
+        fail("plugins/overlay-stuff/overlay-stuff.cpp still has the deleted drawPortrait vector code — "
+             "pfps are the approved generated images (data/jason.png / data/lucia.png), not vector stand-ins")
+    if "stylised vector" in stuff_cpp.lower() or "stylized vector" in stuff_cpp.lower():
+        fail("plugins/overlay-stuff/overlay-stuff.cpp still describes stylised vector portraits — "
+             "pfps are the approved generated images")
+    if '"overlay_stuff"' not in stuff_cpp:
+        fail("plugins/overlay-stuff/overlay-stuff.cpp has no source id 'overlay_stuff'")
+    if "Overlay Stuff Controls" not in stuff_cpp:
+        fail("plugins/overlay-stuff/overlay-stuff.cpp has no 'Overlay Stuff Controls' pop-out window")
+    if "obs_frontend_add_tools_menu_item" not in stuff_cpp:
+        fail("plugins/overlay-stuff/overlay-stuff.cpp does not register the Tools menu item for the Controls pop-out")
+    if "jason.png" not in stuff_cpp or "lucia.png" not in stuff_cpp:
+        fail("plugins/overlay-stuff/overlay-stuff.cpp does not load data/jason.png / data/lucia.png")
+    stuff_cmake = read("plugins/overlay-stuff/CMakeLists.txt")
+    if "add_library(overlay-stuff MODULE)" not in stuff_cmake:
+        fail("plugins/overlay-stuff/CMakeLists.txt has no MODULE_LIBRARY target")
+    print("copied plugins/overlay-stuff (GTA 6 Overlay Stuff source + Controls pop-out, Tools > Overlay Stuff Controls)")
+
+
 # ----------------------------------------------------------------------
 # verify + main
 # ----------------------------------------------------------------------
@@ -1554,6 +1604,9 @@ def verify_no_removals():
         "plugins/obs-qsv11",
         "plugins/canvas-chatbox/canvas-chatbox.cpp",
         "plugins/stream-shower/stream-shower.cpp",
+        "plugins/overlay-stuff/overlay-stuff.cpp",
+        "plugins/overlay-stuff/data/jason.png",
+        "plugins/overlay-stuff/data/lucia.png",
         "frontend/FeatureToggles.hpp",
     ):
         must_exist(rel)
@@ -1571,6 +1624,10 @@ def verify_no_removals():
         ("StreamingActive() || outputHandler->RecordingActive()", "frontend/widgets/OBSBasic_Updater.cpp"),
         ("add_core_module(canvas-chatbox)", "plugins/CMakeLists.txt"),
         ("add_core_module(stream-shower)", "plugins/CMakeLists.txt"),
+        ("add_core_module(overlay-stuff)", "plugins/CMakeLists.txt"),
+        ("overlay_stuff", "plugins/overlay-stuff/overlay-stuff.cpp"),
+        ("Overlay Stuff Controls", "plugins/overlay-stuff/overlay-stuff.cpp"),
+        ("obs_frontend_add_tools_menu_item", "plugins/overlay-stuff/overlay-stuff.cpp"),
         ("stream-shower", "frontend/FeatureToggles.hpp"),
         ("obs_browser_init_panel", "plugins/stream-shower/stream-shower.cpp"),
         ("stream_shower", "plugins/stream-shower/stream-shower.cpp"),
@@ -1630,8 +1687,9 @@ def main():
     patch_settings_crash_guards()
     patch_canvas_chatbox()
     patch_stream_shower()
+    patch_overlay_stuff()
     verify_no_removals()
-    print("TOGGLE PATCH OK: official OBS 33.0.3 + Feature Toggles + canvas-chatbox + stream-shower, nothing removed")
+    print("TOGGLE PATCH OK: official OBS 33.0.3 + Feature Toggles + canvas-chatbox + stream-shower + overlay-stuff, nothing removed")
 
 
 if __name__ == "__main__":
