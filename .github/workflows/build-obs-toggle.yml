@@ -196,7 +196,7 @@ jobs:
           if (-not (Test-Path $exe)) { throw "Build did NOT produce $exe" }
           # NOTHING is removed in the Toggle fork: every stock plugin
           # must be in the build.
-          foreach ($mod in @("obs-x264", "obs-nvenc", "obs-qsv11", "obs-ffmpeg", "obs-filters", "obs-outputs", "obs-transitions", "obs-browser", "obs-websocket", "obs-vst", "obs-webrtc", "obs-text", "win-capture", "win-dshow", "vlc-video", "decklink", "canvas-chatbox", "stream-shower", "overlay-stuff")) {
+          foreach ($mod in @("obs-x264", "obs-nvenc", "obs-qsv11", "obs-ffmpeg", "obs-filters", "obs-outputs", "obs-transitions", "obs-browser", "obs-websocket", "obs-vst", "obs-webrtc", "obs-text", "win-capture", "win-dshow", "vlc-video", "decklink", "canvas-chatbox", "stream-shower", "overlay-stuff", "pc-tester")) {
             if (-not (Test-Path "$core/$mod/$mod.dll")) { throw "Toggle check FAILED: $mod.dll is NOT in the build - nothing may be removed in this fork" }
           }
           if (-not (Test-Path "$core/canvas-chatbox/data/locale/en-US.ini")) { throw "Toggle check FAILED: canvas-chatbox locale data missing at core/canvas-chatbox/data/locale/en-US.ini" }
@@ -238,6 +238,17 @@ jobs:
           if ($stuffText -notmatch "Overlay Stuff Controls") { throw "Toggle check FAILED: overlay-stuff.dll has no Overlay Stuff Controls pop-out - Controls window did not build in" }
           if ($stuffText -notmatch "jason.png") { throw "Toggle check FAILED: overlay-stuff.dll does not reference jason.png - Jason pfp did not build in" }
           if ($stuffText -notmatch "lucia.png") { throw "Toggle check FAILED: overlay-stuff.dll does not reference lucia.png - Lucia pfp did not build in" }
+          # PC Tester (2026-11-28, Tools > PC Tester): output tests
+          # only, no canvas test. The DLL must contain the Tools
+          # window name, the 50% / 10% limits, the dropped-frame
+          # check and the profile auto-apply. Byte-level search,
+          # never findstr (see above).
+          if (-not (Test-Path "$core/pc-tester/data/locale/en-US.ini")) { throw "Toggle check FAILED: pc-tester locale data missing at core/pc-tester/data/locale/en-US.ini" }
+          $testerDll = "$core/pc-tester/pc-tester.dll"
+          $testerText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($testerDll))
+          if ($testerText -notmatch "PC Tester") { throw "Toggle check FAILED: pc-tester.dll has no PC Tester window - PC Tester did not build in" }
+          if ($testerText -notmatch "obs_output_get_frames_dropped") { throw "Toggle check FAILED: pc-tester.dll has no dropped-frame check - PC Tester did not build in" }
+          if ($testerText -notmatch "FPSCommon") { throw "Toggle check FAILED: pc-tester.dll has no FPSCommon auto-apply - PC Tester did not build in" }
           # PS5 Lite run #6: obs64.exe would not start on sir's PC -
           # avcodec-62.dll links libx264-164.dll at load time, but
           # cmake --install never copies it into install/bin/64bit
