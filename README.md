@@ -6,7 +6,11 @@ Style Chatbox plugin, the Stream Shower source + Stream Watcher
 pop-out window (Tools > Stream Watcher), the GTA 6 Overlay Stuff
 source + Controls pop-out window (Tools > Overlay Stuff Controls),
 and the PC Tester output tester (Tools > PC Tester - output tests
-only, no canvas test, auto-applies the best passing settings).
+only, no canvas test, auto-applies the best passing settings),
+and the Technical Difficulties Watcher (Technical Difficulties
+source + Tools > Technical Difficulties Watcher - stats-triggered
+technical screen, real stream still playing small 25% bottom
+left, viewer stats panel top left).
 No removals, no Stinger Maker. Full spec:
 `OBS-TOGGLE-SPEC.md`.
 
@@ -35,6 +39,12 @@ No removals, no Stinger Maker. Full spec:
   after `overlay-stuff`; always-on, no Feature Toggles entry).
   Tests encoder / bitrate / fps only - no canvas test - and
   auto-applies the best passing settings to Settings > Output.
+- `tech-watcher/` — the Technical Difficulties Watcher (copied into
+  `plugins/` by the patch script, registered as a core module
+  after `pc-tester`; always-on, no Feature Toggles entry).
+  "Technical Difficulties" source + Tools > Technical Difficulties
+  Watcher window. Stats panel top left and mini canvas bottom
+  left 25% are untouchable - no properties for them.
 - `build-obs-toggle.yml` — GitHub Actions workflow (Windows x64).
   Lives in `.github/workflows/` on the `official-toggle` branch.
 - `OBS-TOGGLE-SPEC.md` — the locked spec.
@@ -43,7 +53,8 @@ No removals, no Stinger Maker. Full spec:
 
 1. Push this folder's source files to branch `official-toggle` in
    `streamguy100/OBS-Lite-v2` (patch script, spec, README, header,
-   canvas-chatbox, stream-shower, overlay-stuff, pc-tester).
+   canvas-chatbox, stream-shower, overlay-stuff, pc-tester,
+   tech-watcher).
 2. Push `build-obs-toggle.yml` to `.github/workflows/` on the same
    branch (via the browser — the API route 403s on workflow files).
 3. The workflow clones upstream OBS 33.0.3 (HEAD pinned:
@@ -123,3 +134,15 @@ Unzip `OBS-Toggle-Ready.zip` to a fresh folder and run
    frames. No canvas test - canvas, scenes and sources are never
    touched. Use **Check while live** (10 seconds, changes nothing)
    to sample WiFi dropped frames on a live stream.
+9. Add a **Technical Difficulties** source to a scene, as the TOP
+   layer. While stats are OK it draws nothing. Open **Tools >
+   Technical Difficulties Watcher** to see live status and stats.
+   If stats go bad for 3 seconds (dropped frames, high CPU,
+   bitrate crash) the Technical screen takes over the picture
+   going out until stats are good for 10 seconds - real stream
+   still playing small 25% bottom left, viewer stats panel top
+   left showing how close to back to full stream you are. Edit
+   the Technical look (title, message, colours as hex) in the
+   source properties - the stats panel and mini canvas have no
+   settings and cannot be changed. Use **Test technical screen
+   (5s)** in the Tools window to preview it.

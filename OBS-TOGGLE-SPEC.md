@@ -58,6 +58,36 @@ Base: OBS Studio 33.0.3 (`f2aa9ce69caa7239ef26660b5889de4f53d9880e`).
   live" button (10 seconds, changes nothing) is how WiFi drops are
   sampled. Always-on, like canvas-chatbox - no Feature Toggles
   entry. Loads from `OBS-Toggle/core/pc-tester/`.
+- **Technical Difficulties Watcher included** as a core module
+  (`plugins/tech-watcher`, 2026-11-28): a "Technical Difficulties"
+  source (add once, top layer of the scene) + Tools > Technical
+  Difficulties Watcher window. Separate from the canvas - its own
+  source and its own screen; when stats are OK it draws nothing
+  (fully transparent). It watches OBS stats live, once a second:
+  dropped frames, OBS CPU, total PC CPU, streaming bitrate (bytes
+  actually sent). BAD = dropped over 2% (or 15+ frames in a second),
+  OBS CPU over 40%, PC CPU over 85%, or bitrate under 800 kbps while
+  streaming. BAD 3 seconds in a row turns the Technical screen ON;
+  good stats 10 seconds in a row turns it OFF. While ON: the real
+  stream keeps playing small, 25% (480x270) bottom left (the
+  Technical screen is drawn over the whole frame except that corner,
+  which is left transparent so the scene underneath shows through),
+  and top left a viewer stats panel shows "BACK TO FULL STREAM xx%"
+  with a progress bar, dropped frames, OBS CPU, PC CPU and bitrate.
+  Technical look is editable in the source properties (title,
+  message, background / accent / text colours as hex). UNTOUCHABLE:
+  the stats panel and the mini canvas have no properties at all -
+  fixed position, size and content. Tools window has live status,
+  an Enable checkbox, a "Test technical screen (5s)" button and a
+  "Turn off now" button. Always-on, like canvas-chatbox - no
+  Feature Toggles entry. Loads from `OBS-Toggle/core/tech-watcher/`.
+  Honest limits: it takes over the PICTURE going out, not the RTMP
+  connection itself - a plugin cannot inject a second feed into a
+  running RTMP stream, everything out goes through the scene being
+  output (which is also why it works with any output: RTMP,
+  recording, WHIP). If OBS crashes or the output dies outright,
+  nothing inside OBS can take over. The watcher only runs while the
+  source is in an active scene.
 - **NO Stinger Maker.**
 
 ## Settings > Feature Toggles
@@ -349,6 +379,11 @@ closed.
   module (registered after `overlay-stuff`; no browser-panels, no
   AUTOMOC needed; always-on, no Feature Toggles entry; output
   tests only, no canvas test).
+- `tech-watcher/` — the Technical Difficulties Watcher, copied in as
+  a core module (registered after `pc-tester`; no browser-panels, no
+  AUTOMOC needed; always-on, no Feature Toggles entry; source +
+  Tools window; stats panel top left and mini canvas bottom left
+  25% are untouchable - no properties for them).
 - `build-obs-toggle.yml` — GitHub Actions workflow (Windows).
 - `README.md` — build/run instructions.
 

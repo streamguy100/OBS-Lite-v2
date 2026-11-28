@@ -16,8 +16,11 @@ What it does (see OBS-TOGGLE-SPEC.md for the full spec):
     x264 stays a valid fallback when it is available).
   * plugins: add canvas-chatbox (Canvas Chatbox right + Style Chatbox
     left), stream-shower (Stream Shower source + Stream Watcher
-    pop-out) and overlay-stuff (GTA 6 Overlay Stuff source + Controls
-    pop-out, always-on like canvas-chatbox) as core modules. NOTHING is removed — official OBS
+    pop-out), overlay-stuff (GTA 6 Overlay Stuff source + Controls
+    pop-out, always-on like canvas-chatbox), pc-tester (PC Tester
+    output tester, Tools > PC Tester) and tech-watcher (Technical
+    Difficulties Watcher source + Tools window, always-on) as core
+    modules. NOTHING is removed — official OBS
     33.0.3 stays whole: x264, VLC, DeckLink, all encoders/sources/filters.
 
 Fails loudly (non-zero exit) if any anchor text is not found, so a
@@ -1627,6 +1630,64 @@ def patch_pc_tester():
     print("copied plugins/pc-tester (PC Tester output tester, Tools > PC Tester)")
 
 
+def patch_tech_watcher():
+    src = SCRIPT_DIR / "tech-watcher"
+    if not src.is_dir():
+        fail("tech-watcher plugin missing next to patch script")
+    dst = ROOT / "plugins/tech-watcher"
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst)
+    for rel in ("CMakeLists.txt", "tech-watcher.cpp",
+                "data/locale/en-US.ini", "cmake/windows/obs-module.rc.in"):
+        must_exist(f"plugins/tech-watcher/{rel}")
+    # Register as a core module after pc-tester. Tech Watcher links
+    # only OBS::frontend-api, OBS::libobs and Qt::Widgets - no
+    # OBS::browser-panels, no Q_OBJECT, no AUTOMOC needed - so it has
+    # no check_obs_browser() ordering constraint.
+    # OBS 33 only loads core modules on the hardcoded list built into
+    # obs.dll - a hand-dropped DLL in core/ or bin/64bit is never
+    # loaded, which is why this registration matters. bin/64bit is
+    # NOT a plugin location: OBS never scans it for plugins.
+    # Always-on, like canvas-chatbox: NO FeatureToggles entry, so it
+    # can never be toggled off. Separate from the canvas: its own
+    # source + Tools window; when stats are OK it draws nothing.
+    replace_text(
+        "plugins/CMakeLists.txt",
+        "add_core_module(pc-tester)\n",
+        "add_core_module(pc-tester)\nadd_core_module(tech-watcher)\n",
+    )
+    watcher_cpp = read("plugins/tech-watcher/tech-watcher.cpp")
+    if '"technical_difficulties"' not in watcher_cpp:
+        fail("plugins/tech-watcher/tech-watcher.cpp has no source id 'technical_difficulties'")
+    if "Technical Difficulties Watcher" not in watcher_cpp:
+        fail("plugins/tech-watcher/tech-watcher.cpp has no 'Technical Difficulties Watcher' Tools window")
+    if "obs_frontend_add_tools_menu_item" not in watcher_cpp:
+        fail("plugins/tech-watcher/tech-watcher.cpp does not register the Tools menu item for the Watcher window")
+    if "BAD_DEBOUNCE" not in watcher_cpp or "GOOD_TO_RECOVER" not in watcher_cpp:
+        fail("plugins/tech-watcher/tech-watcher.cpp has no BAD 3s / good 10s debounce")
+    if "obs_output_get_frames_dropped" not in watcher_cpp:
+        fail("plugins/tech-watcher/tech-watcher.cpp does not check dropped frames")
+    if "obs_output_get_total_bytes" not in watcher_cpp:
+        fail("plugins/tech-watcher/tech-watcher.cpp does not measure bitrate from bytes sent")
+    if "os_cpu_usage_info_query" not in watcher_cpp:
+        fail("plugins/tech-watcher/tech-watcher.cpp does not sample OBS CPU usage")
+    if "MINI_W = 480" not in watcher_cpp or "MINI_H = 270" not in watcher_cpp:
+        fail("plugins/tech-watcher/tech-watcher.cpp does not have the fixed 25% mini canvas (480x270)")
+    if "BACK TO FULL STREAM" not in watcher_cpp:
+        fail("plugins/tech-watcher/tech-watcher.cpp has no viewer stats panel with BACK TO FULL STREAM")
+    # Untouchable lock: the stats panel and mini canvas have NO
+    # properties. A property named stats_*/mini_* would be a lock break.
+    if '"stats_' in watcher_cpp or '"mini_' in watcher_cpp:
+        fail("plugins/tech-watcher/tech-watcher.cpp has a stats_/mini_ property - the stats panel and mini canvas are untouchable, no properties for them")
+    watcher_cmake = read("plugins/tech-watcher/CMakeLists.txt")
+    if "add_library(tech-watcher MODULE)" not in watcher_cmake:
+        fail("plugins/tech-watcher/CMakeLists.txt has no MODULE_LIBRARY target")
+    if "\n    OBS::browser-panels" in watcher_cmake:
+        fail("plugins/tech-watcher/CMakeLists.txt links OBS::browser-panels - Tech Watcher never shows a browser")
+    print("copied plugins/tech-watcher (Technical Difficulties Watcher source + Tools window)")
+
+
 # ----------------------------------------------------------------------
 # verify + main
 # ----------------------------------------------------------------------
@@ -1659,6 +1720,7 @@ def verify_no_removals():
         "plugins/overlay-stuff/data/jason.png",
         "plugins/overlay-stuff/data/lucia.png",
         "plugins/pc-tester/pc-tester.cpp",
+        "plugins/tech-watcher/tech-watcher.cpp",
         "frontend/FeatureToggles.hpp",
     ):
         must_exist(rel)
@@ -1678,8 +1740,13 @@ def verify_no_removals():
         ("add_core_module(stream-shower)", "plugins/CMakeLists.txt"),
         ("add_core_module(overlay-stuff)", "plugins/CMakeLists.txt"),
         ("add_core_module(pc-tester)", "plugins/CMakeLists.txt"),
+        ("add_core_module(tech-watcher)", "plugins/CMakeLists.txt"),
         ("PC Tester", "plugins/pc-tester/pc-tester.cpp"),
         ("obs_frontend_add_tools_menu_item", "plugins/pc-tester/pc-tester.cpp"),
+        ("technical_difficulties", "plugins/tech-watcher/tech-watcher.cpp"),
+        ("Technical Difficulties Watcher", "plugins/tech-watcher/tech-watcher.cpp"),
+        ("obs_frontend_add_tools_menu_item", "plugins/tech-watcher/tech-watcher.cpp"),
+        ("BACK TO FULL STREAM", "plugins/tech-watcher/tech-watcher.cpp"),
         ("overlay_stuff", "plugins/overlay-stuff/overlay-stuff.cpp"),
         ("Overlay Stuff Controls", "plugins/overlay-stuff/overlay-stuff.cpp"),
         ("obs_frontend_add_tools_menu_item", "plugins/overlay-stuff/overlay-stuff.cpp"),
@@ -1744,8 +1811,9 @@ def main():
     patch_stream_shower()
     patch_overlay_stuff()
     patch_pc_tester()
+    patch_tech_watcher()
     verify_no_removals()
-    print("TOGGLE PATCH OK: official OBS 33.0.3 + Feature Toggles + canvas-chatbox + stream-shower + overlay-stuff + pc-tester, nothing removed")
+    print("TOGGLE PATCH OK: official OBS 33.0.3 + Feature Toggles + canvas-chatbox + stream-shower + overlay-stuff + pc-tester + tech-watcher, nothing removed")
 
 
 if __name__ == "__main__":
