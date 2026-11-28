@@ -1,60 +1,63 @@
-# OBS Lite v2
+# Overlay Stuff — GTA 6 OBS kit
 
-Light OBS Studio for Windows, built from the official OBS code.
+One plugin, one DLL, for OBS Studio 33.0.3. See `SPEC.md` for the
+locked spec (sir, 2026-11-28).
 
-Base: obsproject/obs-studio, tag 33.0.1, commit `65c320b46e1af5c7a555161aea6182cdf7a8c524`.
-License: GPL-2.0, see the upstream COPYING.
+## Files
 
-## What it is
+| File | What it is |
+| --- | --- |
+| `plugin/overlay-stuff.cpp` | The whole plugin: source + Tools pop-out controls + all animations |
+| `plugin/CMakeLists.txt` | CMake target `overlay-stuff` (Qt6 Widgets, OBS frontend-api + libobs) |
+| `plugin/cmake/windows/obs-module.rc.in` | Windows version info |
+| `plugin/data/locale/en-US.ini` | Locale strings |
+| `plugin/data/jason.png` | Approved Jason pfp (name built in) |
+| `plugin/data/lucia.png` | Approved Lucia pfp (name built in) |
+| `.github/workflows/build-overlay-stuff.yml` | GitHub Actions build (Windows) — ready to run, not run yet |
+| `SPEC.md` | Locked spec |
 
-Streaming + canvas only. Everything that is a super CPU user is removed.
-Canvas stuff is untouched.
+## Use (once built)
 
-## Kept
+1. Close OBS.
+2. Copy the built folder to `C:\ProgramData\obs-studio\plugins\overlay-stuff\`
+   (`overlay-stuff.dll` + `data\locale\en-US.ini` + `data\jason.png` + `data\lucia.png`).
+3. Restart OBS. Sources + > Overlay Stuff, pick Jason / Lucia /
+   Stars / Countdown / Timer. Open Tools > Overlay Stuff Controls.
+4. Add one Overlay Stuff source per type you want to use
+   (e.g. one set to Jason, one set to Stars, one set to Countdown).
+   A button whose source is not in any scene is still clickable
+   but does nothing.
 
-Streaming: Custom RTMP only (obs-outputs + obs-ffmpeg + rtmp-services),
-hardware encoders only — NVENC (NVIDIA), QuickSync / QSV (Intel), AMF (AMD).
-Audio mixer, Mic + Desktop audio, Stream / Video / Audio / Output settings,
-Canvas (Base) and Output (Scaled) sizes separate.
+## Build (CI)
 
-Canvas, untouched: Display, Window, Game Capture, Webcam, Image,
-Browser Source, Text (FreeType), Media Source, Colour, Mic / Desktop audio.
+Push this folder to a repo branch and run the workflow
+`build-overlay-stuff.yml` (workflow_dispatch or push). It clones
+OBS 33.0.3, copies the plugin in as a core module, builds on
+`windows-2025-vs2026`, checks `core/overlay-stuff/overlay-stuff.dll`
+exists and contains the `overlay_stuff` source id and the
+"Overlay Stuff Controls" Tools menu string, then uploads
+`overlay-stuff.zip` (the ProgramData folder) as an artifact and
+publishes it to release tag `v1.0.0-overlay-stuff`.
 
-Light filters only: Crop, Scale, Colour Correction, Colour Grade,
-Colour Key, Luma Key, Chroma Key, Gain, Compressor, Limiter, Expander,
-Noise Gate, EQ, Invert Polarity.
+## Local verification on this VM (no Windows DLL yet)
 
-## Removed
-
-- obs-x264 — software x264 encoder, the biggest CPU hog
-- obs-ffmpeg-openh264.c — software OpenH264 encoder
-- obs-text — old GDI text, duplicate of FreeType text
-- Noise Suppression (RNNoise neural + SpeexDSP)
-- HDR Tonemap, SDR-on-HDR
-- Mask, Scroll, Sharpness, GPU Delay, Async Delay filters
-- Scripting (Lua / Python) — ENABLE_SCRIPTING OFF
-- Plus the v1 removals: DeckLink / AJA, Linux / mac capture, VST, WebSocket,
-  WebRTC, VLC, transitions, frontend-tools, libobs-metal, test/
-
-12 plugins left: image-source, obs-browser, obs-ffmpeg, obs-filters,
-obs-nvenc, obs-outputs, obs-qsv11, rtmp-services, text-freetype2,
-win-capture, win-dshow, win-wasapi.
-
-## How the build works
-
-`.github/workflows/build-obs-lite-v2.yml` clones upstream OBS 33.0.1,
-runs `strip-lite-v2.py` on it (fail loudly if any step fails, verifies
-exactly 12 plugins remain), then runs upstream's own
-`.github/scripts/Build-Windows.ps1`, verifies no x264 / noise-suppress
-files are in the install folder, and uploads `OBS-Lite-v2.zip` + `obs64.exe`.
+- `g++ -std=c++17 -fsyntax-only` against the real OBS 33.0.3
+  headers in `~/workspace/obs-ps5-lite-build/upstream-33.0.3/`
+  plus minimal Qt stubs (no Qt6 headers exist on this VM, so
+  the check uses stub headers for the Qt classes used — see
+  `verify/` notes in the build report; it is a syntax/API check,
+  not a full compile).
+- `python3 -c "import yaml"` parse of the workflow file.
+- No Windows DLL exists until the CI run succeeds — do not claim
+  otherwise.
 
 ## Honest limits
 
-- No software encoder left. If a PC has no hardware encoder
-  (no NVENC, no Intel QuickSync, no AMD AMF), this build cannot encode.
-  Intel graphics PCs should have QuickSync — pick Encoder: QuickSync H.264.
-- The OBS frontend is kept intact. Studio Mode etc. are still in the code,
-  just do not use them. Use Scenes, Sources, Mixer, Controls, and
-  Settings > Stream / Video / Audio / Output only.
-- Virtual Camera still needs its separate admin driver install from
-  win-dshow/virtualcam-module.
+- Pfps are the approved image files in `plugin/data/` (Jason
+  blue/orange, Lucia pink/purple, names built into the images).
+  No name text is drawn under them. Not the user's poster.
+- The source only renders while it is in a scene and visible;
+  the controls window works even with no source, but its buttons
+  do nothing until an Overlay Stuff source is added.
+- One animation per type at a time (clicking Jason again while
+  his fly is running restarts it from the bottom-right).
