@@ -189,10 +189,21 @@ void converterMain(int port, int latencyMs, int destination,
 	/* Retry connecting to our own SRT listener until it is up
 	 * (the SRT leg starts in parallel) or Stop is pressed. */
 	for (int attempt = 0; !g_converterStop.load() && attempt < 30; attempt++) {
-		inCtx = nullptr;
+		inCtx = avformat_alloc_context();
+		if (!inCtx) {
+			std::this_thread::sleep_for(std::chrono::seconds(1));
+			continue;
+		}
+		/* FFmpeg 6.1: the field is interrupt_callback (the
+		 * old short name does not exist in FFmpeg 6.1).
+		 * Set it BEFORE avformat_open_input,
+		 * as OBS's own media-playback code does, so Stop
+		 * can unblock the open as well as av_read_frame. */
+		inCtx->interrupt_callback.callback = converterInterrupt;
+		inCtx->interrupt_callback.opaque = (void *)&g_converterStop;
 		/* The listener may not be up yet - the SRT leg starts
 		 * in parallel - so retry for up to ~30 seconds. Once
-		 * the input is open, the interrupt callback below
+		 * the input is open, the interrupt callback above
 		 * unblocks av_read_frame when Stop is pressed. */
 		int ret = avformat_open_input(&inCtx, callerUrl.c_str(), nullptr,
 					      nullptr);
@@ -219,8 +230,6 @@ void converterMain(int port, int latencyMs, int destination,
 		setError("Converter could not connect to the local SRT listener on 127.0.0.1 - the SRT leg did not come up.");
 		return;
 	}
-	inCtx->interrupt_cb.callback = converterInterrupt;
-	inCtx->interrupt_cb.opaque = (void *)&g_converterStop;
 
 	if (avformat_find_stream_info(inCtx, nullptr) < 0) {
 		setError("Converter connected to SRT but could not read stream info - stopping.");
@@ -665,7 +674,7 @@ public:
 		}
 		startButton->setEnabled(true);
 		stopButton->setEnabled(false);
-		statusLabel->setText(reason);
+		statusLabel->setText(QString::fromStdString(reason));
 		log("SRT Sender stopped. " + reason);
 	}
 
@@ -710,7 +719,7 @@ public:
 			" KB  Kick: " + std::to_string(kBytes / 1024) + " KB";
 		if (!convErr.empty())
 			status += "  (" + convErr + ")";
-		statusLabel->setText(status);
+		statusLabel->setText(QString::fromStdString(status));
 	}
 
 protected:
