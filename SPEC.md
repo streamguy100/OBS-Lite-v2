@@ -19,6 +19,16 @@ Source tree: `~/workspace/gta6-overlay/plugin/`
    - Stars: buttons 0, 1, 2, 3, 4, 5, 6
    - Countdown: Hr / Minutes / Seconds inputs + Start. Max 60 hr,
      60 min, 60 sec. Hr = 60 locks Minutes and Seconds at 0.
+     Stop button stops the countdown (and its music).
+   - Countdown music (2026-11-28): "Pick music..." file picker in
+     the Countdown box. The picked file (MP3, WAV, OGG, FLAC, M4A,
+     AAC) plays, looped, while the countdown runs, and stops when
+     the countdown ends or is stopped. Path is remembered in the
+     OBS global config (`OverlayStuff` / `CountdownMusic`), so it
+     survives restarts. Playback is OBS's own `ffmpeg_source` as a
+     private source, attached as an active child of the Overlay
+     Stuff source — no Qt Multimedia, no new dependency. No new
+     countdown types, no change to the 60/60/60 rule.
    - Timer: count-up, Start / Stop / Reset.
    - If the matching source is NOT in any scene, buttons are still
      clickable but do nothing (guarded by `hasOverlaySource()` —
@@ -54,7 +64,11 @@ Source tree: `~/workspace/gta6-overlay/plugin/`
 - Animation timing is computed from `std::chrono::steady_clock`
   in `video_render`; `video_tick` only flips expired states
   (countdown done, fly/star finished).
-- No child source, so `obs_source_add_active_child` is NOT needed.
+- No child source, so `obs_source_add_active_child` is NOT needed
+  — except for countdown music, which is a private `ffmpeg_source`
+  attached as an active child of the Overlay Stuff source (and
+  reported via `enum_active_sources`), same pattern as Stream
+  Shower's browser child.
 - No QCefWidget, so AUTOMOC is NOT needed (no `Q_OBJECT` in the
   file; lambdas only).
 - C++17 only: no designated initializers; `obs_source_info`
