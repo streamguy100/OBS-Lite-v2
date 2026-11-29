@@ -18,9 +18,10 @@ What it does (see OBS-TOGGLE-SPEC.md for the full spec):
     left), stream-shower (Stream Shower source + Stream Watcher
     pop-out), overlay-stuff (GTA 6 Overlay Stuff source + Controls
     pop-out, always-on like canvas-chatbox), pc-tester (PC Tester
-    output tester, Tools > PC Tester) and tech-watcher (Technical
-    Difficulties Watcher source + Tools window, always-on) as core
-    modules. NOTHING is removed — official OBS
+    output tester, Tools > PC Tester), tech-watcher (Technical
+    Difficulties Watcher source + Tools window, always-on) and
+    srt-sender (SRT Sender built-in output, Tools > SRT Sender,
+    always-on) as core modules. NOTHING is removed — official OBS
     33.0.3 stays whole: x264, VLC, DeckLink, all encoders/sources/filters.
 
 Fails loudly (non-zero exit) if any anchor text is not found, so a
@@ -1688,6 +1689,66 @@ def patch_tech_watcher():
     print("copied plugins/tech-watcher (Technical Difficulties Watcher source + Tools window)")
 
 
+def patch_srt_sender():
+    src = SCRIPT_DIR / "srt-sender"
+    if not src.is_dir():
+        fail("srt-sender plugin missing next to patch script")
+    dst = ROOT / "plugins/srt-sender"
+    if dst.exists():
+        shutil.rmtree(dst)
+    shutil.copytree(src, dst)
+    for rel in ("CMakeLists.txt", "srt-sender.cpp",
+                "data/locale/en-US.ini", "cmake/windows/obs-module.rc.in"):
+        must_exist(f"plugins/srt-sender/{rel}")
+    # Register as a core module after tech-watcher. SRT Sender links
+    # only OBS::frontend-api, OBS::libobs, Qt::Widgets and FFmpeg
+    # (avformat / avcodec / avutil) - no OBS::browser-panels, no
+    # Q_OBJECT, no AUTOMOC needed - so it has no
+    # check_obs_browser() ordering constraint.
+    # OBS 33 only loads core modules on the hardcoded list built into
+    # obs.dll - a hand-dropped DLL in core/ or bin/64bit is never
+    # loaded, which is why this registration matters. bin/64bit is
+    # NOT a plugin location: OBS never scans it for plugins.
+    # Always-on, like canvas-chatbox: NO FeatureToggles entry, so it
+    # can never be toggled off. Destinations legitimate only: the
+    # ingest URLs are built-in constants and there is no
+    # custom-server field, so it cannot point anywhere else.
+    replace_text(
+        "plugins/CMakeLists.txt",
+        "add_core_module(tech-watcher)\n",
+        "add_core_module(tech-watcher)\nadd_core_module(srt-sender)\n",
+    )
+    sender_cpp = read("plugins/srt-sender/srt-sender.cpp")
+    if '"SRT Sender"' not in sender_cpp:
+        fail("plugins/srt-sender/srt-sender.cpp has no 'SRT Sender' Tools window")
+    if "obs_frontend_add_tools_menu_item" not in sender_cpp:
+        fail("plugins/srt-sender/srt-sender.cpp does not register the Tools menu item for the SRT Sender window")
+    if "ffmpeg_mpegts_muxer" not in sender_cpp:
+        fail("plugins/srt-sender/srt-sender.cpp does not use OBS's stock ffmpeg_mpegts_muxer for the SRT leg")
+    if "rtmp_custom" not in sender_cpp:
+        fail("plugins/srt-sender/srt-sender.cpp does not feed the SRT leg through an rtmp_custom service")
+    if "avformat_open_input" not in sender_cpp or "av_interleaved_write_frame" not in sender_cpp:
+        fail("plugins/srt-sender/srt-sender.cpp has no FFmpeg converter (SRT caller -> RTMP)")
+    if "TWITCH_INGEST" not in sender_cpp or "KICK_INGEST" not in sender_cpp:
+        fail("plugins/srt-sender/srt-sender.cpp has no built-in Twitch / Kick ingest URLs")
+    if "live.twitch.tv/app" not in sender_cpp or "global-live.mux.com/app" not in sender_cpp:
+        fail("plugins/srt-sender/srt-sender.cpp ingest URLs are wrong - Twitch live.twitch.tv/app, Kick global-live.mux.com/app")
+    if "adds delay" not in sender_cpp:
+        fail("plugins/srt-sender/srt-sender.cpp does not state the honest limit (SRT -> RTMP adds delay, not speed)")
+    if "Custom server" in sender_cpp or "custom_server" in sender_cpp:
+        fail("plugins/srt-sender/srt-sender.cpp has a custom-server field - destinations are built-in only, legitimate only")
+    sender_cmake = read("plugins/srt-sender/CMakeLists.txt")
+    if "add_library(srt-sender MODULE)" not in sender_cmake:
+        fail("plugins/srt-sender/CMakeLists.txt has no MODULE_LIBRARY target")
+    if "find_package(FFmpeg" not in sender_cmake:
+        fail("plugins/srt-sender/CMakeLists.txt does not find_package(FFmpeg) - the converter needs avformat")
+    if "FFmpeg::avformat" not in sender_cmake:
+        fail("plugins/srt-sender/CMakeLists.txt does not link FFmpeg::avformat")
+    if "\n    OBS::browser-panels" in sender_cmake:
+        fail("plugins/srt-sender/CMakeLists.txt links OBS::browser-panels - SRT Sender never shows a browser")
+    print("copied plugins/srt-sender (SRT Sender built-in output, Tools > SRT Sender)")
+
+
 # ----------------------------------------------------------------------
 # verify + main
 # ----------------------------------------------------------------------
@@ -1721,6 +1782,7 @@ def verify_no_removals():
         "plugins/overlay-stuff/data/lucia.png",
         "plugins/pc-tester/pc-tester.cpp",
         "plugins/tech-watcher/tech-watcher.cpp",
+        "plugins/srt-sender/srt-sender.cpp",
         "frontend/FeatureToggles.hpp",
     ):
         must_exist(rel)
@@ -1741,12 +1803,16 @@ def verify_no_removals():
         ("add_core_module(overlay-stuff)", "plugins/CMakeLists.txt"),
         ("add_core_module(pc-tester)", "plugins/CMakeLists.txt"),
         ("add_core_module(tech-watcher)", "plugins/CMakeLists.txt"),
+        ("add_core_module(srt-sender)", "plugins/CMakeLists.txt"),
         ("PC Tester", "plugins/pc-tester/pc-tester.cpp"),
         ("obs_frontend_add_tools_menu_item", "plugins/pc-tester/pc-tester.cpp"),
         ("technical_difficulties", "plugins/tech-watcher/tech-watcher.cpp"),
         ("Technical Difficulties Watcher", "plugins/tech-watcher/tech-watcher.cpp"),
         ("obs_frontend_add_tools_menu_item", "plugins/tech-watcher/tech-watcher.cpp"),
         ("BACK TO FULL STREAM", "plugins/tech-watcher/tech-watcher.cpp"),
+        ("SRT Sender", "plugins/srt-sender/srt-sender.cpp"),
+        ("ffmpeg_mpegts_muxer", "plugins/srt-sender/srt-sender.cpp"),
+        ("obs_frontend_add_tools_menu_item", "plugins/srt-sender/srt-sender.cpp"),
         ("overlay_stuff", "plugins/overlay-stuff/overlay-stuff.cpp"),
         ("Overlay Stuff Controls", "plugins/overlay-stuff/overlay-stuff.cpp"),
         ("obs_frontend_add_tools_menu_item", "plugins/overlay-stuff/overlay-stuff.cpp"),
@@ -1812,8 +1878,9 @@ def main():
     patch_overlay_stuff()
     patch_pc_tester()
     patch_tech_watcher()
+    patch_srt_sender()
     verify_no_removals()
-    print("TOGGLE PATCH OK: official OBS 33.0.3 + Feature Toggles + canvas-chatbox + stream-shower + overlay-stuff + pc-tester + tech-watcher, nothing removed")
+    print("TOGGLE PATCH OK: official OBS 33.0.3 + Feature Toggles + canvas-chatbox + stream-shower + overlay-stuff + pc-tester + tech-watcher + srt-sender, nothing removed")
 
 
 if __name__ == "__main__":

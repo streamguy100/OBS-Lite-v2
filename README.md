@@ -10,7 +10,11 @@ only, no canvas test, auto-applies the best passing settings),
 and the Technical Difficulties Watcher (Technical Difficulties
 source + Tools > Technical Difficulties Watcher - stats-triggered
 technical screen, real stream still playing small 25% bottom
-left, viewer stats panel top left).
+left, viewer stats panel top left),
+and the SRT Sender built-in output (Tools > SRT Sender - OBS sends
+SRT out on this PC, the in-plugin converter turns it into RTMP
+inside OBS and pushes to Twitch and Kick at the same time, no
+cloud, no re-encode).
 No removals, no Stinger Maker. Full spec:
 `OBS-TOGGLE-SPEC.md`.
 
@@ -45,6 +49,16 @@ No removals, no Stinger Maker. Full spec:
   "Technical Difficulties" source + Tools > Technical Difficulties
   Watcher window. Stats panel top left and mini canvas bottom
   left 25% are untouchable - no properties for them.
+- `srt-sender/` — the SRT Sender built-in output (copied into
+  `plugins/` by the patch script, registered as a core module
+  after `tech-watcher`; always-on, no Feature Toggles entry).
+  Tools > SRT Sender window. Links FFmpeg avformat / avcodec /
+  avutil for the in-plugin SRT -> RTMP converter (stream copy,
+  no re-encode, no cloud).
+- `verify-srt-sender.sh` — local syntax check for srt-sender
+  (real OBS headers + Qt stubs + minimal FFmpeg stubs in
+  `~/workspace/gta6-overlay/stubs/ffmpeg-stubs/`; NOT a compile -
+  the Windows DLL only exists after CI).
 - `build-obs-toggle.yml` — GitHub Actions workflow (Windows x64).
   Lives in `.github/workflows/` on the `official-toggle` branch.
 - `OBS-TOGGLE-SPEC.md` — the locked spec.
@@ -146,3 +160,11 @@ Unzip `OBS-Toggle-Ready.zip` to a fresh folder and run
    source properties - the stats panel and mini canvas have no
    settings and cannot be changed. Use **Test technical screen
    (5s)** in the Tools window to preview it.
+10. Open **Tools > SRT Sender**, pick Twitch / Kick / Both, paste
+    the stream keys, and click **Start SRT Sender**. OBS sends SRT
+    out on this PC (port 9000, latency 120 ms by default) and the
+    converter in the plugin turns it into RTMP inside OBS and
+    pushes to Twitch and Kick at the same time - no cloud, no
+    re-encode. SRT adds delay, not speed. Use H.264, not AV1.
+    Do not also stream to the same destination from Settings >
+    Stream with the same key at the same time.

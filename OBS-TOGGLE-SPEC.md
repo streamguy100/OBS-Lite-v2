@@ -88,6 +88,37 @@ Base: OBS Studio 33.0.3 (`f2aa9ce69caa7239ef26660b5889de4f53d9880e`).
   recording, WHIP). If OBS crashes or the output dies outright,
   nothing inside OBS can take over. The watcher only runs while the
   source is in an active scene.
+- **SRT Sender included** as a core module
+  (`plugins/srt-sender`, 2026-11-28): a built-in OBS output, NOT a
+  standalone relay, controlled from Tools > SRT Sender. OBS sends
+  SRT out on this PC (OBS's stock `ffmpeg_mpegts_muxer` output,
+  native SRT / libsrt, listener on 127.0.0.1:<port>, default 9000,
+  latency default 120 ms), sharing OBS's own streaming output
+  encoders (no re-encode), and a converter thread in the same
+  plugin (FFmpeg avformat) connects to that local SRT listener as
+  a caller, reads the MPEG-TS packets and copies them (-c copy)
+  into FLV / RTMP, pushing to Twitch and Kick at the same time.
+  Pick Twitch / Kick / Both, paste the stream keys in the Tools
+  window. Ingest URLs are BUILT IN and not editable -
+  Twitch `rtmp://live.twitch.tv/app/<key>`, Kick
+  `rtmp://global-live.mux.com/app/<key>` - there is no
+  custom-server field, so destinations are legitimate only
+  (adult / piracy excluded). Keys are saved in the OBS profile
+  config (section "SRT Sender"), plain text, the same place OBS
+  saves its normal stream key. Always-on, like canvas-chatbox -
+  no Feature Toggles entry. Loads from
+  `OBS-Toggle/core/srt-sender/`. Honest limits: SRT -> RTMP
+  adds delay, it does NOT make the stream faster - SRT's benefit
+  is stability; the extra delay here is the SRT latency plus the
+  converter's small buffer, and Twitch / Kick still add their own
+  5-10 second delivery delay. Fastest is SRT out on the same PC
+  straight to RTMP out, no cloud in between - that is exactly
+  what this does. No re-encode anywhere, so use H.264, not AV1
+  (RTMP / FLV does not carry AV1 here). Do not also stream to the
+  same destination from Settings > Stream with the same key at
+  the same time - Twitch / Kick reject the second connection.
+  If OBS crashes or the output dies outright, nothing inside OBS
+  can take over.
 - **NO Stinger Maker.**
 
 ## Settings > Feature Toggles
@@ -384,6 +415,11 @@ closed.
   AUTOMOC needed; always-on, no Feature Toggles entry; source +
   Tools window; stats panel top left and mini canvas bottom left
   25% are untouchable - no properties for them).
+- `srt-sender/` — the SRT Sender built-in output, copied in as a
+  core module (registered after `tech-watcher`; no browser-panels,
+  no AUTOMOC needed; always-on, no Feature Toggles entry; Tools >
+  SRT Sender window; links FFmpeg avformat / avcodec / avutil for
+  the in-plugin SRT -> RTMP converter, stream copy, no re-encode).
 - `build-obs-toggle.yml` — GitHub Actions workflow (Windows).
 - `README.md` — build/run instructions.
 
