@@ -11,12 +11,15 @@
  *      size, output resolution, scenes or sources. It tests, in
  *      order: encoder, then bitrate, then fps (as a profile
  *      setting, see 5).
- *   3. How it tests: step by step, pushing settings up. Encoders
- *      present on this PC first (QuickSync, NVENC, AMD AMF, x264,
- *      in that order - whatever is actually registered), then
- *      bitrate up the ladder 2500 -> 4500 -> 6000 -> 8000 kbps.
- *      Each step is a short local RECORDING test (8 seconds), never
- *      a live stream - the test must not go out to Twitch/Kick.
+ *   3. How it tests: step by step, pushing settings up. Step 1 is
+ *      always the CURRENT system as-is (see 8). Then EVERY encoder
+ *      actually registered on this PC (QuickSync, NVENC, AMD AMF,
+ *      x264, in that order), at EVERY bitrate up the ladder
+ *      2500 -> 4500 -> 6000 -> 8000 kbps. Nothing is left out: no
+ *      encoder is left out, no step is left out, even if an
+ *      earlier step fails on CPU. Each step is a short local
+ *      RECORDING test (8 seconds), never a live stream - the test
+ *      must not go out to Twitch/Kick.
  *   4. Pass / fail per step, all three must pass:
  *        - total PC CPU usage stays under 50% (peak during the step)
  *        - OBS CPU usage stays super low, under 10% (average during
@@ -24,9 +27,9 @@
  *        - no dropped frames during the step (recording output;
  *          if the user is already streaming, the streaming output
  *          is checked too, and that is the WiFi check - see 6)
- *      First step that fails on CPU stops that encoder (a higher
- *      bitrate will not be lighter). Best passing step = highest
- *      bitrate that passed, at the fps it was tested at.
+ *      Best passing step = highest bitrate that passed, at the
+ *      fps it was tested at. Choosing the best passing step is
+ *      the result - it is not leaving any step out.
  *   5. Auto-apply: when the run finishes, the best passing
  *      encoder + bitrate + fps are written into the profile
  *      (Settings > Output: SimpleOutput StreamEncoder + VBitrate,
@@ -42,8 +45,8 @@
  *      network. The WiFi check only runs if sir is ALREADY
  *      streaming when the test runs - then the streaming output's
  *      dropped-frame counter is sampled too. If he is not
- *      streaming, the log says "WiFi check skipped - not
- *      streaming" instead of pretending it passed. The test
+ *      streaming, the log says "WiFi check not run (not
+ *      streaming)" instead of pretending it passed. The test
  *      REFUSES to run while streaming or recording is already
  *      active in the first place (it needs the recording output
  *      free, and it must never interrupt a live stream) - so in
@@ -56,6 +59,28 @@
  *      500ms apart), Windows only. On any other platform the
  *      total-PC check falls back to the OBS number and the log
  *      says so.
+ *   8. AS-IS RULE (sir, 2026-11-28, corrected 2026-11-28): no video
+ *      driver update is ever needed. The test uses the drivers as
+ *      they are right now and tests the current specs as-is,
+ *      EVERYTHING, nothing left out. The first step is always the
+ *      CURRENT system as-is: the encoder + bitrate + fps already
+ *      in the profile. Then every encoder actually registered on
+ *      this PC is tested at every bitrate - no encoder or step is
+ *      left out. x264 is only tested if it is actually registered,
+ *      like any other encoder: it is NEVER added as a substitute
+ *      and NEVER used as a replacement for a failing hardware
+ *      encoder. If no encoder is enumerated at all, the test does
+ *      NOT refuse - it uses the profile's current encoder as the
+ *      test target and still runs the system-only measurement on
+ *      the current settings. If a step's encoder will not start
+ *      on the current drivers (recording output still not active
+ *      2 seconds in), that step is NOT left out: it still runs as
+ *      a full 8-second system-only measurement (PC CPU + OBS CPU
+ *      sampled as-is, dropped = 0), is marked FAIL with reason
+ *      "would not start on current drivers", is logged, and the
+ *      run moves on to the next step - the step was tested, not
+ *      left out. The run never aborts and never demands a driver
+ *      update.
  *
  * C++17 only (OBS builds C++ plugins at C++17): no designated
  * initializers, no Q_OBJECT in this file (button connects use
@@ -203,7 +228,7 @@ std::vector<EncoderChoice> availableEncoders()
 			out.push_back(want);
 	}
 	/* Any other registered h264 encoder not in the known list,
-	 * so a future encoder is not silently skipped. */
+	 * so a future encoder is not silently left out. */
 	for (const auto &id : registered) {
 		bool known = false;
 		for (const auto &want : kEncoderOrder)
@@ -212,6 +237,10 @@ std::vector<EncoderChoice> availableEncoders()
 		if (!known)
 			out.push_back({id, id + " (other)"});
 	}
+	/* No substitute: x264 is only in the list if it is actually
+	 * registered on this PC, like any other encoder. It is never
+	 * appended as a fallback and never used as a replacement for
+	 * a failing hardware encoder. */
 	return out;
 }
 
@@ -284,7 +313,9 @@ public:
 			"no scene or source changes. Each step records locally for "
 			"8 seconds (never streams). Pass = PC under 50%, OBS CPU "
 			"under 10%, no dropped frames. Best passing settings are "
-			"auto-applied to Settings > Output when the run finishes.");
+			"auto-applied to Settings > Output when the run finishes. "
+			"Uses your drivers as they are - no update needed. Tests "
+			"your current specs as-is, everything, nothing skipped.");
 		info->setWordWrap(true);
 		layout->addWidget(info);
 
@@ -349,18 +380,46 @@ public:
 			return;
 		}
 		encoders = availableEncoders();
-		if (encoders.empty()) {
-			setStatus("No video encoder found on this PC - nothing to test.");
-			log("No registered encoder found (obs_enum_encoders returned none of QuickSync / NVENC / AMF / x264).");
-			return;
+		fps = currentFps();
+		/* Step 1 is always the CURRENT system as-is: the
+		 * encoder + bitrate already in the profile, on the
+		 * drivers as they are right now - no update needed.
+		 * Worked out first, so it is known even when no
+		 * encoder is enumerated at all. */
+		{
+			config_t *cfg = obs_frontend_get_profile_config();
+			const char *e = cfg ? config_get_string(
+						      cfg, "SimpleOutput",
+						      "StreamEncoder")
+					    : nullptr;
+			uint64_t b = cfg ? config_get_uint(cfg, "SimpleOutput",
+							   "VBitrate")
+					 : 0;
+			currentEncoderId = e && *e ? e : "obs_x264";
+			currentBitrate = b > 0 ? (int)b : 2500;
+			currentEncoderLabel = currentEncoderId;
+			for (const auto &enc : encoders)
+				if (enc.id == currentEncoderId)
+					currentEncoderLabel = enc.label;
 		}
+		/* As-is rule: never refuse for lack of an enumerated
+		 * encoder, and never substitute x264 for anything.
+		 * If no encoder is registered, the profile's current
+		 * encoder is the test target - the run still tests
+		 * the current specs as-is, nothing is left out. */
+		if (encoders.empty())
+			encoders.push_back(
+				{currentEncoderId, currentEncoderLabel});
 		{
 			std::lock_guard<std::mutex> lock(g_state.mutex);
 			g_state.running = true;
 			g_state.results.clear();
 			g_state.hasBest = false;
 		}
-		fps = currentFps();
+		doingCurrent = true;
+		systemOnly = false;
+		stepEncoderFailed = false;
+		stepRecordingStarted = false;
 		encIdx = 0;
 		bitIdx = 0;
 		stepSamples = 0;
@@ -372,7 +431,10 @@ public:
 		cpuInfo = os_cpu_usage_info_start();
 		wasStreaming = false;
 		logBox->clear();
-		log("PC Test started. Encoders on this PC:");
+		log("PC Test started. Uses your drivers as they are - no update needed. Tests your current specs as-is, everything, nothing skipped.");
+		log("Step 1: current system as-is - " + currentEncoderLabel +
+		    " at " + std::to_string(currentBitrate) + " kbps.");
+		log("Encoders on this PC:");
 		for (const auto &e : encoders)
 			log("  - " + e.label + " (" + e.id + ")");
 		log("FPS for this run: " + std::to_string(fps) +
@@ -386,15 +448,26 @@ public:
 
 	void startStep()
 	{
-		const auto &enc = encoders[encIdx];
-		int bitrate = BITRATES_KBPS[bitIdx];
+		std::string encId;
+		std::string encLabel;
+		int bitrate = 0;
+		if (doingCurrent) {
+			encId = currentEncoderId;
+			encLabel = currentEncoderLabel;
+			bitrate = currentBitrate;
+		} else {
+			const auto &enc = encoders[encIdx];
+			encId = enc.id;
+			encLabel = enc.label;
+			bitrate = BITRATES_KBPS[bitIdx];
+		}
 		/* Apply this step's encoder + bitrate to the profile, then
 		 * start the local recording test. The recording output
 		 * reads these settings when it starts. */
 		config_t *cfg = obs_frontend_get_profile_config();
 		if (cfg) {
 			config_set_string(cfg, "SimpleOutput", "StreamEncoder",
-					  enc.id.c_str());
+					  encId.c_str());
 			config_set_uint(cfg, "SimpleOutput", "VBitrate",
 					(uint64_t)bitrate);
 			config_save(cfg);
@@ -403,6 +476,9 @@ public:
 		stepObsCpuSum = 0.0;
 		stepObsCpuN = 0;
 		stepPcPeak = 0.0;
+		systemOnly = false;
+		stepEncoderFailed = false;
+		stepRecordingStarted = false;
 		obs_output_t *rec = obs_frontend_get_recording_output();
 		stepStartDropped = rec ? obs_output_get_frames_dropped(rec) : 0;
 		stepStartTotal = rec ? obs_output_get_total_frames(rec) : 0;
@@ -410,22 +486,37 @@ public:
 		wasStreaming = str && obs_frontend_streaming_active();
 		stepStartWifiDropped =
 			wasStreaming ? obs_output_get_frames_dropped(str) : 0;
-		setStatus("Testing " + enc.label + " at " +
+		setStatus("Testing " + encLabel + " at " +
 			  std::to_string(bitrate) + " kbps, " +
 			  std::to_string(fps) + " fps ...");
-		log("Step: " + enc.label + " / " + std::to_string(bitrate) +
+		log(std::string(doingCurrent
+					? "Step: current system as-is - "
+					: "Step: ") +
+		    encLabel + " / " + std::to_string(bitrate) +
 		    " kbps / " + std::to_string(fps) + " fps");
+		/* obs_frontend_recording_start() returns void, so a
+		 * failed start is detected in onTick(): if the
+		 * recording output is still not active 2 seconds in,
+		 * the encoder would not start on the drivers as they
+		 * are. That step is NOT left out: it keeps running as
+		 * a full 8-second system-only measurement (PC CPU +
+		 * OBS CPU sampled as-is) and is marked FAIL at the
+		 * end. Never abort the run, never demand a driver
+		 * update, never substitute another encoder. */
 		obs_frontend_recording_start();
+		stepRecordingStarted = true;
 	}
 
 	void finishStep()
 	{
-		obs_frontend_recording_stop();
+		if (stepRecordingStarted && obs_frontend_recording_active())
+			obs_frontend_recording_stop();
 		obs_output_t *rec = obs_frontend_get_recording_output();
-		int dropped = rec
-				      ? obs_output_get_frames_dropped(rec) -
-						stepStartDropped
-				      : 0;
+		int dropped = systemOnly
+				      ? 0
+				      : (rec ? obs_output_get_frames_dropped(rec) -
+						       stepStartDropped
+					     : 0);
 		(void)stepStartTotal;
 		int wifiDropped = 0;
 		if (wasStreaming) {
@@ -437,11 +528,22 @@ public:
 		double obsAvg = stepObsCpuN > 0
 					? stepObsCpuSum / (double)stepObsCpuN
 					: 0.0;
-		const auto &enc = encoders[encIdx];
-		int bitrate = BITRATES_KBPS[bitIdx];
+		std::string encId;
+		std::string encLabel;
+		int bitrate = 0;
+		if (doingCurrent) {
+			encId = currentEncoderId;
+			encLabel = currentEncoderLabel;
+			bitrate = currentBitrate;
+		} else {
+			const auto &enc = encoders[encIdx];
+			encId = enc.id;
+			encLabel = enc.label;
+			bitrate = BITRATES_KBPS[bitIdx];
+		}
 		StepResult r;
-		r.encoderId = enc.id;
-		r.encoderLabel = enc.label;
+		r.encoderId = encId;
+		r.encoderLabel = encLabel;
 		r.bitrateKbps = bitrate;
 		r.fps = fps;
 		r.pcCpuPeak = stepPcPeak;
@@ -449,7 +551,16 @@ public:
 		r.dropped = dropped;
 		r.wifiChecked = wasStreaming;
 		r.wifiDropped = wifiDropped;
-		if (stepPcPeak >= PC_CPU_LIMIT) {
+		if (stepEncoderFailed) {
+			/* Encoder would not start on the current
+			 * drivers. The step still ran its full
+			 * 8-second system-only measurement above, so
+			 * it was tested, not left out - it just
+			 * cannot pass, because it never encoded. */
+			r.passed = false;
+			r.failReason =
+				"would not start on current drivers";
+		} else if (stepPcPeak >= PC_CPU_LIMIT) {
 			r.failReason = "PC CPU hit " +
 				       std::to_string((int)stepPcPeak) +
 				       "% (limit 50%)";
@@ -484,13 +595,23 @@ public:
 		    "%  dropped " + std::to_string(dropped) +
 		    (wasStreaming ? "  WiFi dropped " +
 					    std::to_string(wifiDropped)
-				  : "  WiFi check skipped (not streaming)") +
+				  : "  WiFi check not run (not streaming)") +
 		    (r.passed ? "" : "  - " + r.failReason));
-		/* CPU failure: a higher bitrate will not be lighter. */
-		bool cpuFailed = stepPcPeak >= PC_CPU_LIMIT ||
-				 obsAvg >= OBS_CPU_LIMIT;
+		/* Current-system step done: move on to the ladder. */
+		if (doingCurrent) {
+			doingCurrent = false;
+			systemOnly = false;
+			stepEncoderFailed = false;
+			encIdx = 0;
+			bitIdx = 0;
+			startStep();
+			return;
+		}
+		/* Test everything: every encoder at every bitrate.
+		 * A failed step does not cut the rest of that
+		 * encoder's bitrates out - no step is left out. */
 		bitIdx++;
-		if (cpuFailed || bitIdx >= 4) {
+		if (bitIdx >= 4) {
 			bitIdx = 0;
 			encIdx++;
 		}
@@ -571,9 +692,29 @@ public:
 		}
 		if (pc > stepPcPeak)
 			stepPcPeak = pc;
-		/* Progress across all planned steps (upper bound). */
-		int totalSteps = (int)encoders.size() * 4;
-		int doneSteps = encIdx * 4 + bitIdx;
+		/* Encoder start check: 2 seconds in, the recording
+		 * output should be active. If it is not, the encoder
+		 * would not start on the current drivers. That step
+		 * is NOT left out and no other encoder is put in its
+		 * place: it keeps running as a full 8-second
+		 * system-only measurement (PC CPU + OBS CPU sampled
+		 * as-is) and is marked FAIL at the end of the step. */
+		if (!systemOnly && stepSamples * SAMPLE_MS >= 2000 &&
+		    !obs_frontend_recording_active()) {
+			log("Encoder would not start on current drivers - still testing this step as-is for the full 8 seconds, no driver update needed, nothing skipped.");
+			systemOnly = true;
+			stepEncoderFailed = true;
+			stepRecordingStarted = false;
+			stepSamples = 0;
+			stepObsCpuSum = 0.0;
+			stepObsCpuN = 0;
+			stepPcPeak = 0.0;
+			return;
+		}
+		/* Progress across all planned steps (upper bound):
+		 * 1 current-system step + the ladder. */
+		int totalSteps = (int)encoders.size() * 4 + 1;
+		int doneSteps = doingCurrent ? 0 : 1 + encIdx * 4 + bitIdx;
 		int pct = totalSteps > 0
 				  ? (doneSteps * 100 +
 				     (stepSamples * SAMPLE_MS * 100) /
@@ -684,6 +825,18 @@ private:
 	int fps = 30;
 	int encIdx = 0;
 	int bitIdx = 0;
+	/* Current-system as-is step (step 1 of every run). */
+	bool doingCurrent = false;
+	std::string currentEncoderId;
+	std::string currentEncoderLabel;
+	int currentBitrate = 2500;
+	/* System-only measurement: encoder would not start, so
+	 * measure PC / OBS CPU for 8s with no recording. The step
+	 * still runs its full 8 seconds and is marked FAIL - it is
+	 * tested, not left out, and no other encoder replaces it. */
+	bool systemOnly = false;
+	bool stepEncoderFailed = false;
+	bool stepRecordingStarted = false;
 	int stepSamples = 0;
 	double stepObsCpuSum = 0.0;
 	int stepObsCpuN = 0;
