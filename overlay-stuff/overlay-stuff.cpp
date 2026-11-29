@@ -33,6 +33,15 @@
  *      separate, deferred. No alerts, replay buffer, chat
  *      commands, LUTs, health / armor / cash / location, or
  *      lower thirds in here.
+ *   6. Countdown music (2026-11-28): a music file picker in the
+ *      Tools > Overlay Stuff Controls pop-out. The picked file
+ *      (MP3, WAV, OGG, FLAC, M4A, AAC) plays while the countdown
+ *      runs and stops when the countdown ends or is stopped.
+ *      Playback is OBS's own ffmpeg_source as a private source,
+ *      looped, attached as an active child of the Overlay Stuff
+ *      source - no Qt Multimedia, no new dependency. No new
+ *      countdown types, no change to the 60/60/60 rule, no change
+ *      to stars / Jason / Lucia.
  *
  * Pfps: APPROVED IMAGE FILES, embedded in plugin/data/
  * (jason.png / lucia.png, approved by sir 2026-11-28, generated
@@ -57,12 +66,15 @@
 
 #include <obs-module.h>
 #include <obs-frontend-api.h>
+#include <util/config-file.h>
 
 #include <QWidget>
 #include <QTimer>
 #include <QLabel>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QLineEdit>
+#include <QFileDialog>
 #include <QHBoxLayout>
 #include <QVBoxLayout>
 #include <QGroupBox>
@@ -117,6 +129,9 @@ struct SharedState {
 	bool timerRunning = false;
 	Clock::time_point timerStart;
 	double timerAccumSec = 0.0; /* kept when stopped */
+	/* Countdown music: path picked in the Controls pop-out,
+	 * persisted in the global OBS config. Empty = no music. */
+	QString countdownMusicPath;
 };
 
 static SharedState g_state;
@@ -179,6 +194,140 @@ void triggerCountdown(int totalSec)
 	g_state.countdownRunning = true;
 	g_state.countdownDone = false;
 	g_state.countdownEnd = Clock::now() + std::chrono::seconds(totalSec);
+}
+
+/* ------------------------------------------------------------------ */
+/* Countdown music: OBS's own ffmpeg_source as a private source,    */
+/* attached as an active child of the first Overlay Stuff source in  */
+/* a scene (same active-child pattern Stream Shower uses for its     */
+/* browser child). Looped, so it keeps playing for long countdowns.  */
+/* No Qt Multimedia, no new dependency: OBS's FFmpeg decodes the     */
+/* file (MP3, WAV, OGG, FLAC, M4A, AAC...).                          */
+/*                                                                   */
+/* All music start/stop runs on the UI thread only (Controls window  */
+/* button handlers and its 100ms refresh timer) - never from the     */
+/* graphics thread's video_tick.                                     */
+/* ------------------------------------------------------------------ */
+
+static obs_source_t *g_musicSource = nullptr;
+static obs_source_t *g_musicParent = nullptr; /* addref'd */
+static std::mutex g_musicMutex;
+
+struct FirstOverlayCtx {
+	obs_source_t *found = nullptr;
+};
+
+static bool enumFirstOverlaySource(void *param, obs_source_t *source)
+{
+	FirstOverlayCtx *ctx = (FirstOverlayCtx *)param;
+	const char *id = obs_source_get_id(source);
+	if (id && strcmp(id, "overlay_stuff") == 0) {
+		ctx->found = obs_source_get_ref(source);
+		return false; /* stop enumerating */
+	}
+	return true;
+}
+
+obs_source_t *findFirstOverlaySource()
+{
+	FirstOverlayCtx ctx;
+	obs_enum_sources(enumFirstOverlaySource, &ctx);
+	return ctx.found; /* addref'd, or nullptr */
+}
+
+void stopCountdownMusic()
+{
+	std::lock_guard<std::mutex> lock(g_musicMutex);
+	if (g_musicSource) {
+		if (g_musicParent)
+			obs_source_remove_active_child(g_musicParent, g_musicSource);
+		obs_source_release(g_musicSource);
+		g_musicSource = nullptr;
+	}
+	if (g_musicParent) {
+		obs_source_release(g_musicParent);
+		g_musicParent = nullptr;
+	}
+}
+
+bool countdownMusicPlaying()
+{
+	std::lock_guard<std::mutex> lock(g_musicMutex);
+	return g_musicSource != nullptr;
+}
+
+void startCountdownMusic()
+{
+	QString path;
+	{
+		std::lock_guard<std::mutex> lock(g_state.mutex);
+		path = g_state.countdownMusicPath;
+	}
+	if (path.isEmpty())
+		return; /* no music picked: countdown runs silent */
+	stopCountdownMusic();
+	obs_source_t *parent = findFirstOverlaySource();
+	if (!parent)
+		return; /* no source in any scene: nothing to attach to */
+	obs_data_t *msettings = obs_data_create();
+	obs_data_set_bool(msettings, "is_local_file", true);
+	obs_data_set_string(msettings, "local_file", path.toUtf8());
+	obs_data_set_bool(msettings, "looping", true);
+	obs_data_set_bool(msettings, "restart_on_activate", true);
+	obs_data_set_bool(msettings, "close_when_inactive", false);
+	obs_data_set_bool(msettings, "clear_on_media_end", false);
+	obs_data_set_bool(msettings, "hw_decode", false);
+	obs_source_t *music = obs_source_create_private(
+		"ffmpeg_source", "Overlay Stuff Countdown Music", msettings);
+	obs_data_release(msettings);
+	if (!music) {
+		blog(LOG_ERROR, "Overlay Stuff: could not create countdown music source");
+		obs_source_release(parent);
+		return;
+	}
+	{
+		std::lock_guard<std::mutex> lock(g_musicMutex);
+		g_musicSource = music;
+		g_musicParent = parent; /* already addref'd */
+		obs_source_add_active_child(parent, music);
+	}
+	blog(LOG_INFO, "Overlay Stuff: countdown music playing");
+}
+
+void stopCountdown()
+{
+	if (!hasOverlaySource()) {
+		stopCountdownMusic();
+		return;
+	}
+	{
+		std::lock_guard<std::mutex> lock(g_state.mutex);
+		g_state.countdownRunning = false;
+		g_state.countdownDone = false;
+		g_state.countdownTotalSec = 0;
+	}
+	stopCountdownMusic();
+}
+
+void loadCountdownMusicPath()
+{
+	config_t *cfg = obs_frontend_get_global_config();
+	if (!cfg)
+		return;
+	const char *path = config_get_string(cfg, "OverlayStuff", "CountdownMusic");
+	if (path && *path) {
+		std::lock_guard<std::mutex> lock(g_state.mutex);
+		g_state.countdownMusicPath = QString(path);
+	}
+}
+
+void saveCountdownMusicPath(const QString &path)
+{
+	config_t *cfg = obs_frontend_get_global_config();
+	if (!cfg)
+		return;
+	config_set_string(cfg, "OverlayStuff", "CountdownMusic", path.toUtf8());
+	config_save(cfg);
 }
 
 /* ------------------------------------------------------------------ */
@@ -576,6 +725,21 @@ static void overlay_video_render(void *data, gs_effect_t *)
 		obs_source_draw(d->tex, 0, 0, OVERLAY_WIDTH, OVERLAY_HEIGHT, false);
 }
 
+/* Enumerate the countdown music source as an active child, so OBS
+ * core propagates show / hide / activate / deactivate from the
+ * Overlay Stuff source to it (same pattern as Stream Shower's
+ * browser child). Without this, add_active_child only covers the
+ * show state at create time. */
+static void overlay_enum_active_sources(void *data, obs_source_enum_proc_t enum_callback, void *param)
+{
+	OverlayData *d = (OverlayData *)data;
+	if (!d || !d->source)
+		return;
+	std::lock_guard<std::mutex> lock(g_musicMutex);
+	if (g_musicSource && g_musicParent && d->source == g_musicParent)
+		enum_callback(d->source, g_musicSource, param);
+}
+
 void openControlsWindow();
 
 static bool openControlsClicked(obs_properties_t *, obs_property_t *, void *)
@@ -627,6 +791,8 @@ class OverlayControlsWindow : public QWidget {
 	QSpinBox *secSpin = nullptr;
 	QLabel *countdownLabel = nullptr;
 	QLabel *timerLabel = nullptr;
+	QLineEdit *musicPathEdit = nullptr;
+	QLabel *musicStatusLabel = nullptr;
 	QTimer *refreshTimer = nullptr;
 
 public:
@@ -634,7 +800,7 @@ public:
 	{
 		setWindowTitle("Overlay Stuff Controls");
 		setWindowFlags(Qt::Window);
-		resize(420, 560);
+		resize(420, 640);
 		QVBoxLayout *layout = new QVBoxLayout(this);
 		layout->setContentsMargins(10, 10, 10, 10);
 
@@ -694,10 +860,34 @@ public:
 				}
 			});
 		QPushButton *cdStart = new QPushButton("Start Countdown", this);
-		cdLayout->addWidget(cdStart);
+		QPushButton *cdStop = new QPushButton("Stop Countdown", this);
+		QHBoxLayout *cdBtnRow = new QHBoxLayout();
+		cdBtnRow->addWidget(cdStart);
+		cdBtnRow->addWidget(cdStop);
+		cdLayout->addLayout(cdBtnRow);
 		countdownLabel = new QLabel("00:00:00", this);
 		countdownLabel->setAlignment(Qt::AlignCenter);
 		cdLayout->addWidget(countdownLabel);
+		/* Countdown music: pick a file, it plays while the
+		 * countdown runs and stops when it ends or is stopped.
+		 * Looped, so it keeps playing for long countdowns. */
+		QLabel *musicTitle = new QLabel("Countdown music", this);
+		cdLayout->addWidget(musicTitle);
+		QHBoxLayout *musicRow = new QHBoxLayout();
+		musicPathEdit = new QLineEdit(this);
+		musicPathEdit->setReadOnly(true);
+		musicPathEdit->setPlaceholderText("No music picked");
+		{
+			std::lock_guard<std::mutex> lock(g_state.mutex);
+			musicPathEdit->setText(g_state.countdownMusicPath);
+		}
+		QPushButton *musicPick = new QPushButton("Pick music...", this);
+		musicRow->addWidget(musicPathEdit);
+		musicRow->addWidget(musicPick);
+		cdLayout->addLayout(musicRow);
+		musicStatusLabel = new QLabel("", this);
+		musicStatusLabel->setWordWrap(true);
+		cdLayout->addWidget(musicStatusLabel);
 		layout->addWidget(cdBox);
 		connect(cdStart, &QPushButton::clicked, this, [this]() {
 			int total = hrSpin->value() * 3600 + minSpin->value() * 60 +
@@ -705,6 +895,25 @@ public:
 			if (total <= 0)
 				return;
 			triggerCountdown(total);
+			startCountdownMusic();
+		});
+		connect(cdStop, &QPushButton::clicked, this, []() { stopCountdown(); });
+		connect(musicPick, &QPushButton::clicked, this, [this]() {
+			QString file = QFileDialog::getOpenFileName(
+				this, "Pick countdown music", QString(),
+				"Music (*.mp3 *.wav *.ogg *.flac *.m4a *.aac *.wma);;All files (*.*)");
+			if (file.isEmpty())
+				return;
+			{
+				std::lock_guard<std::mutex> lock(g_state.mutex);
+				g_state.countdownMusicPath = file;
+			}
+			saveCountdownMusicPath(file);
+			musicPathEdit->setText(file);
+			/* If music is already playing for a running
+			 * countdown, switch to the new file straight away. */
+			if (countdownMusicPlaying())
+				startCountdownMusic();
 		});
 
 		/* --- Timer (count-up) --- */
@@ -773,20 +982,32 @@ protected:
 private:
 	void refreshLabels()
 	{
-		std::lock_guard<std::mutex> lock(g_state.mutex);
-		if (g_state.countdownRunning) {
-			double left = std::chrono::duration<double>(g_state.countdownEnd - Clock::now())
-					      .count();
-			countdownLabel->setText(formatHMS((int)std::ceil(std::max(0.0, left))));
-		} else if (g_state.countdownDone) {
-			countdownLabel->setText("00:00:00");
-		} else {
-			countdownLabel->setText(formatHMS(g_state.countdownTotalSec));
+		bool shouldStopMusic = false;
+		{
+			std::lock_guard<std::mutex> lock(g_state.mutex);
+			if (g_state.countdownRunning) {
+				double left = std::chrono::duration<double>(g_state.countdownEnd - Clock::now())
+						      .count();
+				countdownLabel->setText(formatHMS((int)std::ceil(std::max(0.0, left))));
+			} else if (g_state.countdownDone) {
+				countdownLabel->setText("00:00:00");
+				/* Countdown just ended: stop the music.
+				 * (Called from the UI-thread refresh timer,
+				 * never from the graphics thread.) */
+				shouldStopMusic = true;
+			} else {
+				countdownLabel->setText(formatHMS(g_state.countdownTotalSec));
+			}
+			double t = g_state.timerAccumSec;
+			if (g_state.timerRunning)
+				t += secondsSince(g_state.timerStart);
+			timerLabel->setText(formatHMS((int)t));
 		}
-		double t = g_state.timerAccumSec;
-		if (g_state.timerRunning)
-			t += secondsSince(g_state.timerStart);
-		timerLabel->setText(formatHMS((int)t));
+		if (shouldStopMusic)
+			stopCountdownMusic();
+		bool playing = countdownMusicPlaying();
+		musicStatusLabel->setText(playing ? "Music: playing"
+						  : "Music: stopped");
 	}
 };
 
@@ -832,6 +1053,7 @@ bool obs_module_load(void)
 	info.update = overlay_update;
 	info.video_tick = overlay_video_tick;
 	info.video_render = overlay_video_render;
+	info.enum_active_sources = overlay_enum_active_sources;
 	info.icon_type = OBS_ICON_TYPE_CUSTOM;
 	obs_register_source(&info);
 
@@ -839,6 +1061,7 @@ bool obs_module_load(void)
 	 * pattern as Stream Shower's Watcher). Open from Tools >
 	 * Overlay Stuff Controls, or the button in the source
 	 * properties. */
+	loadCountdownMusicPath();
 	controlsWindow = new OverlayControlsWindow();
 	obs_frontend_add_event_callback(onFrontendEvent, nullptr);
 	blog(LOG_INFO, "Overlay Stuff loaded (source + Controls window, Tools > Overlay Stuff Controls)");
@@ -847,5 +1070,6 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+	stopCountdownMusic();
 	controlsWindow = nullptr;
 }
