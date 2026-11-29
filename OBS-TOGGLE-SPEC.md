@@ -46,24 +46,44 @@ Base: OBS Studio 33.0.3 (`f2aa9ce69caa7239ef26660b5889de4f53d9880e`).
   `C:\ProgramData\obs-studio\plugins\` (sir's OBS does not see that
   folder, which is why it was built in as a core module).
 - **PC Tester included** as a core module
-  (`plugins/pc-tester`, 2026-11-28): a Tools > PC Tester window that
-  tests OUTPUT only - encoder, bitrate, fps. NO canvas test: it never
-  changes canvas size, output resolution, scenes or sources. Each
-  step is a short local RECORDING test (8 seconds, never a live
+  (`plugins/pc-tester`, 2026-11-28; as-is fix 2026-11-28): a Tools >
+  PC Tester window that tests OUTPUT only - encoder, bitrate, fps.
+  NO canvas test: it never changes canvas size, output resolution,
+  scenes or sources. **As-is rule (corrected 2026-11-28): no video
+  driver update is ever needed - it uses the drivers as they are
+  right now and tests the current specs as-is, EVERYTHING, nothing
+  skipped.** Step 1 is always the CURRENT system as-is: the
+  encoder + bitrate + fps already in the profile, before the
+  ladder. Then EVERY encoder actually on the PC is tested at EVERY
+  bitrate: short local RECORDING tests (8 seconds, never a live
   stream), pushing bitrate up the ladder 2500 -> 4500 -> 6000 ->
-  8000 kbps across the encoders actually on the PC (QuickSync,
-  NVENC, AMD AMF, x264). Pass = total PC CPU under 50% (peak),
-  OBS CPU under 10% (average, same number OBS shows in Stats),
-  0 dropped frames. Best passing encoder + bitrate + fps are
-  auto-applied to Settings > Output (StreamEncoder, VBitrate,
+  8000 kbps across QuickSync, NVENC, AMD AMF, x264 - whatever is
+  actually registered, in that order. No encoder or step is left
+  out, even if an earlier step fails on CPU. x264 is only tested
+  if it is actually registered, like any other encoder: it is
+  NEVER added as a substitute and NEVER used as a replacement for
+  a failing hardware encoder. Pass = total PC CPU under 50%
+  (peak), OBS CPU under 10% (average, same number OBS shows in
+  Stats), 0 dropped frames. Best passing encoder + bitrate + fps
+  are auto-applied to Settings > Output (StreamEncoder, VBitrate,
   FPSCommon) and saved; previous settings are kept with a Restore
-  button. If nothing passes, nothing is applied. WiFi honest
-  limit: a recording test cannot see WiFi drops, so the WiFi check
-  only runs while already streaming - the test refuses to run while
-  streaming/recording is active, so the separate "Check while
-  live" button (10 seconds, changes nothing) is how WiFi drops are
-  sampled. Always-on, like canvas-chatbox - no Feature Toggles
-  entry. Loads from `OBS-Toggle/core/pc-tester/`.
+  button. If nothing passes, nothing is applied. If no encoder is
+  enumerated at all the test does NOT refuse: it uses the
+  profile's current encoder as the test target and still tests
+  the current specs as-is. If a step's encoder will not start on
+  the current drivers (recording output still not active 2
+  seconds in), that step is NOT left out: it still runs as a full
+  8-second system-only measurement (PC / OBS CPU sampled as-is,
+  dropped = 0), is marked FAIL with "would not start on current
+  drivers", is logged, and the run moves on to the next step -
+  the step was tested, not skipped. It never aborts, never
+  demands a driver update, never substitutes another encoder.
+  WiFi honest limit: a recording test cannot see WiFi drops, so
+  the WiFi check only runs while already streaming - the test
+  refuses to run while streaming/recording is active, so the
+  separate "Check while live" button (10 seconds, changes nothing)
+  is how WiFi drops are sampled. Always-on, like canvas-chatbox -
+  no Feature Toggles entry. Loads from `OBS-Toggle/core/pc-tester/`.
 - **Technical Difficulties Watcher included** as a core module
   (`plugins/tech-watcher`, 2026-11-28): a "Technical Difficulties"
   source (add once, top layer of the scene) + Tools > Technical
