@@ -43,6 +43,11 @@ No removals, no Stinger Maker. Full spec:
   after `overlay-stuff`; always-on, no Feature Toggles entry).
   Tests encoder / bitrate / fps only - no canvas test - and
   auto-applies the best passing settings to Settings > Output.
+  As-is rule: no driver update needed - step 1 always tests the
+  current system as it is, with the drivers as they are, then
+  every encoder actually on the PC is tested at every bitrate,
+  nothing skipped, and x264 is never used as a substitute for
+  a failing encoder.
 - `tech-watcher/` — the Technical Difficulties Watcher (copied into
   `plugins/` by the patch script, registered as a core module
   after `pc-tester`; always-on, no Feature Toggles entry).
@@ -143,13 +148,21 @@ Unzip `OBS-Toggle-Ready.zip` to a fresh folder and run
    `OBS-Toggle/core/overlay-stuff/` — NOT from `bin/64bit/`, which
    OBS never scans for plugins.
 8. Open **Tools > PC Tester** and click **Run PC Test** (stop any
-   stream / recording first): it records locally for 8 seconds per
-   step, pushing bitrate up 2500 -> 4500 -> 6000 -> 8000 kbps
-   across the encoders on the PC, and auto-applies the best
-   settings that pass PC under 50%, OBS CPU under 10%, 0 dropped
-   frames. No canvas test - canvas, scenes and sources are never
-   touched. Use **Check while live** (10 seconds, changes nothing)
-   to sample WiFi dropped frames on a live stream.
+   stream / recording first): it uses your drivers as they are -
+   no update needed - and tests your current specs as-is,
+   everything, nothing skipped. Step 1 is your current system
+   as-is (encoder + bitrate + fps already in the profile), then
+   it records locally for 8 seconds per step, pushing bitrate up
+   2500 -> 4500 -> 6000 -> 8000 kbps across every encoder on the
+   PC, and auto-applies the best settings that pass PC under
+   50%, OBS CPU under 10%, 0 dropped frames. If an encoder will
+   not start on your current drivers that step is still tested
+   as a full 8-second system-only measurement and marked FAIL -
+   it is never skipped, never replaced by x264, never a driver
+   update demand. No canvas test - canvas, scenes and sources
+   are never touched. Use **Check while live** (10 seconds,
+   changes nothing) to sample WiFi dropped frames on a live
+   stream.
 9. Add a **Technical Difficulties** source to a scene, as the TOP
    layer. While stats are OK it draws nothing. Open **Tools >
    Technical Difficulties Watcher** to see live status and stats.
