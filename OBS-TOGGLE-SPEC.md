@@ -32,7 +32,13 @@ Base: OBS Studio 33.0.3 (`f2aa9ce69caa7239ef26660b5889de4f53d9880e`).
   from the bottom-right to the middle for 3 seconds and back; Stars
   0-6 pops all 6 stars in the middle for 1 second with only that
   many filled; Countdown takes hr / min / sec (max 60/60/60, hr 60
-  locks min/sec at 0) with a Start button; Timer counts up with
+  locks min/sec at 0) with a Start button and a Stop button;
+  Countdown music (2026-11-28): a "Pick music..." file picker in
+  the Controls pop-out — the picked file (MP3, WAV, OGG, FLAC,
+  M4A, AAC) plays looped while the countdown runs and stops when
+  it ends or is stopped, played by OBS's own `ffmpeg_source` as a
+  private active-child source, path remembered in the OBS global
+  config; Timer counts up with
   Start / Stop / Reset. Always-on, like canvas-chatbox — no Feature
   Toggles entry, so it can never be toggled off. Loads from
   `OBS-Toggle/core/overlay-stuff/` — NOT from `bin/64bit/`, which

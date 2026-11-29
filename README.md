@@ -135,7 +135,9 @@ Unzip `OBS-Toggle-Ready.zip` to a fresh folder and run
    bottom-right to the middle for 3 seconds and back; Stars 0–6 pops
    all 6 stars in the middle for 1 second with only that many filled;
    Countdown takes hr / min / sec (max 60/60/60, hr 60 locks min/sec
-   at 0) and a Start button; Timer counts up with Start / Stop /
+   at 0) and a Start button, a Stop button, and a "Pick music..."
+   picker — the picked music file plays looped while the countdown
+   runs and stops when it ends or is stopped; Timer counts up with Start / Stop /
    Reset. If a source is not in any scene its buttons are still
    clickable but do nothing. It loads from
    `OBS-Toggle/core/overlay-stuff/` — NOT from `bin/64bit/`, which
