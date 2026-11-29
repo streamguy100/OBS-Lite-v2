@@ -196,7 +196,7 @@ jobs:
           if (-not (Test-Path $exe)) { throw "Build did NOT produce $exe" }
           # NOTHING is removed in the Toggle fork: every stock plugin
           # must be in the build.
-          foreach ($mod in @("obs-x264", "obs-nvenc", "obs-qsv11", "obs-ffmpeg", "obs-filters", "obs-outputs", "obs-transitions", "obs-browser", "obs-websocket", "obs-vst", "obs-webrtc", "obs-text", "win-capture", "win-dshow", "vlc-video", "decklink", "canvas-chatbox", "stream-shower", "overlay-stuff", "pc-tester", "tech-watcher")) {
+          foreach ($mod in @("obs-x264", "obs-nvenc", "obs-qsv11", "obs-ffmpeg", "obs-filters", "obs-outputs", "obs-transitions", "obs-browser", "obs-websocket", "obs-vst", "obs-webrtc", "obs-text", "win-capture", "win-dshow", "vlc-video", "decklink", "canvas-chatbox", "stream-shower", "overlay-stuff", "pc-tester", "tech-watcher", "srt-sender")) {
             if (-not (Test-Path "$core/$mod/$mod.dll")) { throw "Toggle check FAILED: $mod.dll is NOT in the build - nothing may be removed in this fork" }
           }
           if (-not (Test-Path "$core/canvas-chatbox/data/locale/en-US.ini")) { throw "Toggle check FAILED: canvas-chatbox locale data missing at core/canvas-chatbox/data/locale/en-US.ini" }
@@ -262,6 +262,19 @@ jobs:
           if ($watcherText -notmatch "Technical Difficulties Watcher") { throw "Toggle check FAILED: tech-watcher.dll has no Technical Difficulties Watcher window - Tech Watcher did not build in" }
           if ($watcherText -notmatch "BACK TO FULL STREAM") { throw "Toggle check FAILED: tech-watcher.dll has no BACK TO FULL STREAM viewer stats panel - Tech Watcher did not build in" }
           if ($watcherText -notmatch "obs_output_get_total_bytes") { throw "Toggle check FAILED: tech-watcher.dll has no bitrate measurement - Tech Watcher did not build in" }
+          # SRT Sender (2026-11-28, Tools > SRT Sender): built-in
+          # output, OBS sends SRT out on this PC, the in-plugin
+          # FFmpeg converter turns it into RTMP and pushes to
+          # Twitch + Kick at the same time. Byte-level search,
+          # never findstr (see above).
+          if (-not (Test-Path "$core/srt-sender/data/locale/en-US.ini")) { throw "Toggle check FAILED: srt-sender locale data missing at core/srt-sender/data/locale/en-US.ini" }
+          $senderDll = "$core/srt-sender/srt-sender.dll"
+          $senderText = [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($senderDll))
+          if ($senderText -notmatch "SRT Sender") { throw "Toggle check FAILED: srt-sender.dll has no SRT Sender window - SRT Sender did not build in" }
+          if ($senderText -notmatch "ffmpeg_mpegts_muxer") { throw "Toggle check FAILED: srt-sender.dll has no ffmpeg_mpegts_muxer SRT leg - SRT Sender did not build in" }
+          if ($senderText -notmatch "live.twitch.tv") { throw "Toggle check FAILED: srt-sender.dll has no built-in Twitch ingest - SRT Sender did not build in" }
+          if ($senderText -notmatch "global-live.mux.com") { throw "Toggle check FAILED: srt-sender.dll has no built-in Kick ingest - SRT Sender did not build in" }
+          if ($senderText -notmatch "avformat_open_input") { throw "Toggle check FAILED: srt-sender.dll has no FFmpeg converter (avformat_open_input) - SRT Sender did not build in" }
           # PS5 Lite run #6: obs64.exe would not start on sir's PC -
           # avcodec-62.dll links libx264-164.dll at load time, but
           # cmake --install never copies it into install/bin/64bit
