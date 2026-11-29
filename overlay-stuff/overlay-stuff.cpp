@@ -311,7 +311,7 @@ void stopCountdown()
 
 void loadCountdownMusicPath()
 {
-	config_t *cfg = obs_frontend_get_global_config();
+	config_t *cfg = obs_frontend_get_app_config();
 	if (!cfg)
 		return;
 	const char *path = config_get_string(cfg, "OverlayStuff", "CountdownMusic");
@@ -323,7 +323,7 @@ void loadCountdownMusicPath()
 
 void saveCountdownMusicPath(const QString &path)
 {
-	config_t *cfg = obs_frontend_get_global_config();
+	config_t *cfg = obs_frontend_get_app_config();
 	if (!cfg)
 		return;
 	config_set_string(cfg, "OverlayStuff", "CountdownMusic", path.toUtf8());
