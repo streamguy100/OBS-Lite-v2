@@ -2305,7 +2305,7 @@ private:
 		if (lower.contains("copy") && lower.contains("layout") && lower.contains(" to scene ")) {
 			int at = lower.indexOf(" to scene ");
 			QString fromPart = lower.mid(lower.indexOf("layout") + 6, at - (lower.indexOf("layout") + 6)).trimmed();
-			fromPart.remove("of").remove("scene").trimmed();
+			fromPart = fromPart.remove("of").remove("scene").trimmed();
 			QString toPart = text.mid(lower.indexOf(" to scene ") + 10).trimmed();
 			toPart.remove('"');
 			obs_source_t *fromSc = findSceneSource(fromPart.isEmpty() ? curName : fromPart);
@@ -3376,7 +3376,11 @@ private:
 				type = OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT;
 				how = "monitor and output";
 			}
-			obs_source_set_monitoring_type(src, type);
+			/* obs_source_set_monitoring_type is deprecated in OBS 33 and
+			 * fails the build under /WX (warnings are errors). Its own
+			 * implementation just maps to enabled = (type != NONE),
+			 * so call the new API directly with the same mapping. */
+			obs_source_set_monitoring_enabled(src, type != OBS_MONITORING_TYPE_NONE);
 			obs_sceneitem_release(item);
 			reply(QString("Done — %1 is now %2.").arg(name, how));
 			return;
