@@ -974,7 +974,52 @@ private:
 			return;
 		}
 
-		/* Move a source to another scene. */
+		/* Add / move a source between scenes, then switch to the target
+		 * scene. "add X from A to B" copies it, "move X from A to B"
+		 * takes it out of A. Short forms ("add X to scene B",
+		 * "move X to scene B") copy/move from this scene. This runs
+		 * BEFORE doAdd / doSceneCommand, so neither steals it.
+		 * "move all ... to scene" and "copy layout ... to scene" are
+		 * NOT cross-source commands - they fall through below. */
+		if (!lower.contains("move all") && !lower.contains("copy layout")) {
+			bool cross = false;
+			if ((lower.startsWith("add") || lower.startsWith("move") ||
+			     lower.contains(" add ") || lower.contains(" move ")) &&
+			    lower.contains(" to scene "))
+				cross = true;
+			else if ((lower.startsWith("add") || lower.startsWith("move")) &&
+				 lower.contains(" from ") && lower.contains(" to ")) {
+				/* "add X from Gaming to Late Night" (no word
+				 * "scene"): only a cross-scene command when
+				 * the from-part is a real scene name, so
+				 * "move the webcam from top left to bottom
+				 * right" is NOT stolen here. */
+				int f = lower.indexOf(" from ");
+				int t = lower.lastIndexOf(" to ");
+				if (f >= 0 && t > f) {
+					QString fp = lower.mid(f + 6, t - (f + 6)).trimmed();
+					if (fp.startsWith("scene "))
+						fp = fp.mid(6).trimmed();
+					QStringList names = allSceneNames();
+					for (const QString &n : names) {
+						if (n.toLower() == fp ||
+						    n.toLower().contains(fp) ||
+						    fp.contains(n.toLower())) {
+							cross = true;
+							break;
+						}
+					}
+				}
+			}
+			if (cross) {
+				doCrossSceneSource(scene, text, lower);
+				obs_source_release(sceneSource);
+				return;
+			}
+		}
+
+		/* Move a source to another scene (fallback for wordings the
+		 * cross-scene check above did not catch). */
 		if ((lower.startsWith("move") || lower.contains("move ")) &&
 		    lower.contains(" to scene ")) {
 			doMoveSourceToScene(scene, text, lower);
@@ -1090,6 +1135,7 @@ private:
 		      "- Move & size: \"move the webcam to top left\", \"make the game bigger\", \"make the webcam half the size\", \"resize the image to 50%\", \"set the webcam to 640 by 360\"\n"
 		      "- Show & hide: \"hide the webcam\", \"show the chat\", \"lock the game\", \"unlock everything\", \"solo the webcam\"\n"
 		      "- Scenes: \"new scene Gaming\", \"switch to scene Gaming\", \"rename this scene to Late Night\", \"duplicate the scene\", \"list scenes\"\n"
+		      "- Add / move between scenes (and I switch to that scene): \"add webcam from Gaming to Late Night\" copies it, the original stays in Gaming; \"move webcam from Gaming to Late Night\" moves it out of Gaming; \"add webcam to scene Late Night\" / \"move webcam to scene Late Night\" copy/move it from this scene\n"
 		      "- Build it all at once: \"build me a scene with game fullscreen, webcam bottom right, chat on the left and my mic\"\n"
 		      "- Make it pro: \"make it look like a professional stream\" — or ask for a style: pro, clean, gaming, just chatting, BRB, starting soon\n"
 		      "- Layouts: \"load layout: webcam bottom right 25%; game fullscreen\" — or \"save this layout as late night\" then \"load layout late night\"\n"
@@ -2233,6 +2279,227 @@ private:
 				: QString("Done — duplicated %1 as %2.").arg(base, lastName));
 	}
 
+
+	/* --- Add / move one source between scenes, then switch. --- */
+	QString stripSceneWord(QString part)
+	{
+		part = part.trimmed();
+		part.remove('"');
+		QString low = part.toLower();
+		if (low.startsWith("the scene "))
+			part = part.mid(10).trimmed();
+		else if (low.startsWith("scene "))
+			part = part.mid(6).trimmed();
+		else if (low.startsWith("the "))
+			part = part.mid(4).trimmed();
+		return part;
+	}
+
+	QStringList sceneSourceNames(obs_scene_t *scene)
+	{
+		CollectCtx ctx;
+		obs_scene_enum_items(scene, collectCb, &ctx);
+		QStringList names;
+		for (obs_sceneitem_t *it : ctx.items)
+			names.append(sourceName(it));
+		releaseItems(ctx.items);
+		return names;
+	}
+
+	/* A scene by name: exact first, one partial match, ask when several
+	 * match, reply (with the real scene names) when none does.
+	 * Returns a fresh reference, or nullptr. *asked is true when the
+	 * user has been asked to pick one. */
+	obs_source_t *resolveScene(const QString &part, const QString &original, bool &asked)
+	{
+		asked = false;
+		QString wanted = stripSceneWord(part);
+		if (wanted.isEmpty()) {
+			reply(QString("Which scene? Scenes: %1.").arg(allSceneNames().join(", ")));
+			return nullptr;
+		}
+		obs_source_t *target = findSceneSource(wanted);
+		if (target)
+			return target;
+		QStringList names = allSceneNames();
+		QStringList partial;
+		for (const QString &n : names) {
+			if (n.toLower().contains(wanted.toLower()))
+				partial.append(n);
+		}
+		if (partial.size() == 1)
+			return findSceneSource(partial.at(0));
+		if (partial.size() > 1) {
+			askWhich(original, wanted, partial, true, "scene");
+			asked = true;
+			return nullptr;
+		}
+		reply(QString("I couldn't find a scene called \"%1\". Scenes: %2.")
+			      .arg(wanted, names.join(", ")));
+		return nullptr;
+	}
+
+	/* "add X from A to B" (copy) / "move X from A to B" (move out of A),
+	 * plus the short forms "add X to scene B" / "move X to scene B"
+	 * (from = this scene). Both switch to B when done. A and B may be
+	 * any scene, not just the current one. Full forms, with the word
+	 * "scene" in them: "add X from scene A to scene B" and
+	 * "move X from scene A to scene B". */
+	void doCrossSceneSource(obs_scene_t *scene, const QString &text, const QString &lower)
+	{
+		int addAt = lower.indexOf("add");
+		int moveAt = lower.indexOf("move");
+		bool isMove = moveAt >= 0 && (addAt < 0 || moveAt < addAt);
+		int verbAt = isMove ? moveAt : addAt;
+		if (verbAt < 0) {
+			reply("I didn't catch that. Say: add webcam from Gaming to Late Night.");
+			return;
+		}
+		int verbLen = isMove ? 4 : 3;
+		int toAt = lower.indexOf(" to scene ");
+		int toLen = 10;
+		if (toAt < 0) {
+			toAt = lower.lastIndexOf(" to ");
+			toLen = 4;
+		}
+		if (toAt < 0) {
+			reply("Add or move it to which scene? Say: add webcam from Gaming to Late Night.");
+			return;
+		}
+		QString toPart = stripSceneWord(text.mid(toAt + toLen).trimmed());
+		QString beforeTo = lower.left(toAt);
+		int fromAt = beforeTo.indexOf(" from ");
+		QString sourcePart;
+		QString fromPart;
+		if (fromAt >= 0) {
+			sourcePart = text.mid(verbAt + verbLen, fromAt - (verbAt + verbLen)).trimmed();
+			fromPart = stripSceneWord(text.mid(fromAt + 6, toAt - (fromAt + 6)).trimmed());
+		} else {
+			sourcePart = text.mid(verbAt + verbLen, toAt - (verbAt + verbLen)).trimmed();
+		}
+		sourcePart.remove('"');
+		if (sourcePart.toLower().startsWith("the "))
+			sourcePart = sourcePart.mid(4).trimmed();
+		if (sourcePart.isEmpty()) {
+			reply("Add or move what? Say: add webcam from Gaming to Late Night.");
+			return;
+		}
+		QString curName = currentSceneName();
+		bool asked = false;
+		obs_source_t *toSc = resolveScene(toPart, text, asked);
+		if (asked)
+			return;
+		if (!toSc)
+			return;
+		QString toName = QString::fromUtf8(obs_source_get_name(toSc));
+		obs_source_t *fromSc = nullptr;
+		obs_scene_t *fromScene = scene;
+		QString fromName = curName;
+		if (!fromPart.isEmpty()) {
+			fromSc = resolveScene(fromPart, text, asked);
+			if (asked) {
+				obs_source_release(toSc);
+				return;
+			}
+			if (!fromSc) {
+				obs_source_release(toSc);
+				return;
+			}
+			fromName = QString::fromUtf8(obs_source_get_name(fromSc));
+			fromScene = obs_scene_from_source(fromSc);
+		}
+		if (fromName.compare(toName, Qt::CaseInsensitive) == 0) {
+			obs_frontend_set_current_scene(toSc);
+			lastSceneName = curName;
+			if (fromSc)
+				obs_source_release(fromSc);
+			obs_source_release(toSc);
+			reply(QString("That source is already in scene \"%1\" — switched to it.").arg(toName));
+			return;
+		}
+		TargetResult r;
+		obs_sceneitem_t *item = findTarget(fromScene, text, sourcePart.toLower().trimmed(), r);
+		if (r == TargetAsked) {
+			if (fromSc)
+				obs_source_release(fromSc);
+			obs_source_release(toSc);
+			return;
+		}
+		if (!item) {
+			QStringList names = sceneSourceNames(fromScene);
+			reply(QString("I couldn't find \"%1\" in scene \"%2\". Sources in %2: %3.")
+				      .arg(sourcePart)
+					      .arg(fromName)
+					      .arg(names.isEmpty() ? QString("(none)") : names.join(", ")));
+			if (fromSc)
+				obs_source_release(fromSc);
+			obs_source_release(toSc);
+			return;
+		}
+		obs_source_t *src = obs_sceneitem_get_source(item);
+		QString name = sourceName(item);
+		struct vec2 pos = {};
+		struct vec2 scale = {};
+		obs_sceneitem_get_pos(item, &pos);
+		obs_sceneitem_get_scale(item, &scale);
+		float rot = obs_sceneitem_get_rot(item);
+		bool vis = obs_sceneitem_visible(item);
+		bool locked = obs_sceneitem_locked(item);
+		obs_scene_t *targetScene = obs_scene_from_source(toSc);
+		if (isMove) {
+			auto undo = makeUndo(UndoEntry::SourceMoveScene, "move to scene");
+			undo->source = obs_source_get_ref(src);
+			undo->oldName = name;
+			undo->sceneName = fromName;
+			undo->targetSceneName = toName;
+			captureTransform(undo.get(), item);
+			obs_sceneitem_t *newItem = obs_scene_add(targetScene, src);
+			obs_sceneitem_set_pos(newItem, &pos);
+			obs_sceneitem_set_scale(newItem, &scale);
+			obs_sceneitem_set_rot(newItem, rot);
+			obs_sceneitem_set_visible(newItem, vis);
+			obs_sceneitem_set_locked(newItem, locked);
+			obs_sceneitem_release(newItem);
+			obs_sceneitem_remove(item);
+			obs_sceneitem_release(item);
+			pushUndo(std::move(undo));
+			obs_frontend_set_current_scene(toSc);
+			lastSceneName = curName;
+			if (fromSc)
+				obs_source_release(fromSc);
+			obs_source_release(toSc);
+			reply(QString("Done — moved %1 from scene %2 to scene %3, same spot and size, and switched to %3.")
+				      .arg(name)
+				      .arg(fromName)
+				      .arg(toName));
+		} else {
+			auto undo = makeUndo(UndoEntry::SourceDuplicate, "add to scene");
+			undo->source = obs_source_get_ref(src);
+			undo->oldName = name;
+			undo->sceneName = fromName;
+			undo->targetSceneName = toName;
+			captureTransform(undo.get(), item);
+			obs_sceneitem_t *newItem = obs_scene_add(targetScene, src);
+			obs_sceneitem_set_pos(newItem, &pos);
+			obs_sceneitem_set_scale(newItem, &scale);
+			obs_sceneitem_set_rot(newItem, rot);
+			obs_sceneitem_set_visible(newItem, vis);
+			obs_sceneitem_set_locked(newItem, locked);
+			obs_sceneitem_release(newItem);
+			obs_sceneitem_release(item);
+			pushUndo(std::move(undo));
+			obs_frontend_set_current_scene(toSc);
+			lastSceneName = curName;
+			if (fromSc)
+				obs_source_release(fromSc);
+			obs_source_release(toSc);
+			reply(QString("Done — added %1 from scene %2 to scene %3, same spot and size, and switched to %3. The original is still in %2.")
+				      .arg(name)
+				      .arg(fromName)
+				      .arg(toName));
+		}
+	}
+
 	void doMoveSourceToScene(obs_scene_t *scene, const QString &text, const QString &lower)
 	{
 		/* "move the webcam to scene Gaming" */
@@ -2273,27 +2540,36 @@ private:
 		obs_source_t *src = obs_sceneitem_get_source(item);
 		QString name = sourceName(item);
 		QString targetName = QString::fromUtf8(obs_source_get_name(target));
+		QString curName = currentSceneName();
 		struct vec2 pos = {};
 		struct vec2 scale = {};
 		obs_sceneitem_get_pos(item, &pos);
 		obs_sceneitem_get_scale(item, &scale);
 		float rot = obs_sceneitem_get_rot(item);
+		bool vis = obs_sceneitem_visible(item);
+		bool locked = obs_sceneitem_locked(item);
 		obs_scene_t *targetScene = obs_scene_from_source(target);
 		auto undo = makeUndo(UndoEntry::SourceMoveScene, "move to scene");
 		undo->source = obs_source_get_ref(src);
 		undo->oldName = name;
+		undo->sceneName = curName;
 		undo->targetSceneName = targetName;
 		captureTransform(undo.get(), item);
 		obs_sceneitem_t *newItem = obs_scene_add(targetScene, src);
 		obs_sceneitem_set_pos(newItem, &pos);
 		obs_sceneitem_set_scale(newItem, &scale);
 		obs_sceneitem_set_rot(newItem, rot);
+		obs_sceneitem_set_visible(newItem, vis);
+		obs_sceneitem_set_locked(newItem, locked);
 		obs_sceneitem_release(newItem);
 		obs_sceneitem_remove(item);
 		obs_sceneitem_release(item);
-		obs_source_release(target);
 		pushUndo(std::move(undo));
-		reply(QString("Done — moved %1 to scene %2, same spot and size.").arg(name, targetName));
+		/* Switch to the target scene, like the add/move cross-scene commands. */
+		obs_frontend_set_current_scene(target);
+		lastSceneName = curName;
+		obs_source_release(target);
+		reply(QString("Done — moved %1 to scene %2, same spot and size, and switched to %2.").arg(name, targetName));
 	}
 
 	/* Returns true when the command was a scene command. */
@@ -4296,6 +4572,24 @@ private:
 				switchToSceneNoUndo(e->oldName);
 			break;
 		case UndoEntry::SourceDuplicate: {
+			/* Cross-scene "add": the copy lives in targetSceneName,
+			 * not necessarily the current scene, so remove it there.
+			 * Plain duplicates have no target scene - fall back to
+			 * the current scene, as before. */
+			if (!e->targetSceneName.isEmpty() && !e->oldName.isEmpty()) {
+				obs_source_t *target = findSceneSource(e->targetSceneName);
+				if (target) {
+					obs_scene_t *ts = obs_scene_from_source(target);
+					obs_sceneitem_t *item = obs_scene_find_source(
+						ts, e->oldName.toUtf8().constData());
+					if (item) {
+						obs_sceneitem_remove(item);
+						obs_sceneitem_release(item);
+					}
+					obs_source_release(target);
+				}
+				break;
+			}
 			obs_source_t *sceneSource = nullptr;
 			obs_scene_t *scene = currentScene(&sceneSource);
 			if (scene && !e->oldName.isEmpty()) {
@@ -4311,10 +4605,37 @@ private:
 			break;
 		}
 		case UndoEntry::SourceMoveScene: {
+			/* Move it back from the target scene to the origin scene
+			 * (e->sceneName), wherever the user is standing now - the
+			 * move itself switched scenes, so the current scene is
+			 * the target, not the origin. Then switch back. */
+			if (e->source && !e->sceneName.isEmpty() &&
+			    !e->targetSceneName.isEmpty()) {
+				obs_source_t *target = findSceneSource(e->targetSceneName);
+				if (target) {
+					obs_scene_t *ts = obs_scene_from_source(target);
+					obs_sceneitem_t *item = obs_scene_find_source(
+						ts, e->oldName.toUtf8().constData());
+					if (item) {
+						obs_sceneitem_remove(item);
+						obs_sceneitem_release(item);
+					}
+					obs_source_release(target);
+				}
+				obs_source_t *origin = findSceneSource(e->sceneName);
+				if (origin) {
+					obs_scene_t *os = obs_scene_from_source(origin);
+					obs_sceneitem_t *item = obs_scene_add(os, e->source);
+					applyTransform(item, e);
+					obs_sceneitem_release(item);
+					obs_source_release(origin);
+				}
+				switchToSceneNoUndo(e->sceneName);
+				break;
+			}
 			obs_source_t *sceneSource = nullptr;
 			obs_scene_t *scene = currentScene(&sceneSource);
 			if (scene && e->source) {
-				/* Move it back from the target scene to this one. */
 				obs_source_t *target = findSceneSource(e->targetSceneName);
 				if (target) {
 					obs_scene_t *ts = obs_scene_from_source(target);
