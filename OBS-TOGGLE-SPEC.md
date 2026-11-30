@@ -15,7 +15,24 @@ Base: OBS Studio 33.0.3 (`f2aa9ce69caa7239ef26660b5889de4f53d9880e`).
 - **Canvas Chatbox + Style Chatbox included** as a core module
   (`plugins/canvas-chatbox`, same as PS5 Lite): Canvas Chatbox docked
   right of the canvas, Style Chatbox on the left. WHIP is already in
-  official OBS (obs-webrtc) and stays.
+  official OBS (obs-webrtc) and stays. Canvas Chatbox (upgraded
+  2026-11-29): free-form plain-English parser — fuzzy verbs, numbers,
+  positions and sizes from words — plus the 12 command groups (add,
+  hide/show/lock, duplicate/move-to-scene, scenes, align/rotate/flip,
+  filters, volume/mute/fade, stream/record/replay, text styling,
+  shortcuts, undo/repeat), full-scene builds from words, pro presets
+  (pro, clean, gaming, just chatting, BRB, starting soon, ending),
+  `load layout` from a written list or a saved named layout, and
+  exactly 100 extra commands (layering, text, audio, scenes, stream,
+  filters, bulk, chat/browser/media, misc, layout — verified against
+  the code). Big builds print a sketch first and only build on his
+  yes. `add chat` asks for a Streamlabs / StreamElements chat overlay
+  link first. Images with no path pop a file picker first. `clear
+  canvas` asks to confirm once (or say it twice). `remove <name>`
+  matches the exact source name. `place person sitting/standing
+  <spot>` puts a person cutout down pose-aware (sitting = bottom edge
+  on the seat line, standing = feet on the floor line; the cutout and
+  pose reading come from FRIDAY beforehand — the plugin has no vision).
 - **Stream Shower + Stream Watcher included** as a core module
   (`plugins/stream-shower`): a "Stream Shower" source that shows up
   to 10 Twitch / Kick streams in order, fullscreen, no chat, with a
